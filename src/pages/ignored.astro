@@ -1,0 +1,25 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import { IgnoredTable } from '../components/IgnoredTable.jsx';
+import { StatusCountBadge } from '../components/StatusCountBadge.jsx';
+import TableSkeleton from '../components/TableSkeleton.astro';
+import { db } from '../db/index.js';
+import { messages, messageTypes } from '../db/schema.js';
+import { eq, desc, getTableColumns } from 'drizzle-orm';
+
+const ignored = db.select({ ...getTableColumns(messages), typeName: messageTypes.name })
+  .from(messages)
+  .leftJoin(messageTypes, eq(messages.typeId, messageTypes.id))
+  .where(eq(messages.status, 'ignored'))
+  .orderBy(desc(messages.smsTs))
+  .all();
+---
+
+<AppLayout title="Ignored" activeTab="ignored">
+  <h2 style="font-size:1.1rem;font-weight:600;color:var(--color-text);margin-bottom:20px;">
+    Ignored
+    <StatusCountBadge statuses={['ignored']} initialCount={ignored.length} client:load />
+  </h2>
+  <TableSkeleton chips={2} />
+  <IgnoredTable initialMessages={ignored} client:only="preact" />
+</AppLayout>

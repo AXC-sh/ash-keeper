@@ -1,0 +1,18 @@
+Kawkab Mono webfont files (KawkabMono-400.woff2, KawkabMono-700.woff2,
+KawkabMono-900.woff2) vendored from the npm package "typeface-kawkabmono"
+(https://www.npmjs.com/package/typeface-kawkabmono), MIT licensed,
+author Fahme Bnchi <fahmibnchi@gmail.com>.
+
+Original typeface: Kawkab Mono by Khaled Hosny (https://makkuk.com/kawkab-mono/),
+an open-source Arabic/Latin monospaced font.
+
+Vendored here (2026-07-23) because Kawkab Mono is not distributed via
+Google Fonts — unlike Ashkeeper's other selectable fonts (Cinzel, Geist,
+IBM Plex Sans, JetBrains Mono, Tajawal, Cairo, Noto Sans Arabic), which are
+all CDN-loaded from fonts.googleapis.com — so this one file must be
+self-hosted locally to be selectable at all. See HDD-TODO #16.
+
+Note: the package's own @font-face weight labels are unusual (400=Light,
+700=Regular, 900=Bold) — kept as-is here since that mapping is the
+original author's own declared metadata, not a mistake introduced by
+vendoring.

@@ -1,0 +1,40 @@
+{
+  "name": "ash-keeper",
+  "type": "module",
+  "version": "0.0.1",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "astro dev --host",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^6.3.2",
+    "@astrojs/node": "^11.0.2",
+    "@astrojs/preact": "^4.0.0",
+    "adm-zip": "^0.5.18",
+    "antd": "^6.5.0",
+    "astro": "^7.0.6",
+    "better-sqlite3": "^11.0.0",
+    "dayjs": "1.11.21",
+    "drizzle-orm": "^0.44.0",
+    "preact": "^10.0.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.9",
+    "@tailwindcss/vite": "^4.3.2",
+    "@types/adm-zip": "^0.5.8",
+    "@types/better-sqlite3": "^7.6.0",
+    "drizzle-kit": "^0.31.0",
+    "tailwindcss": "^4.3.2",
+    "tsx": "^4.0.0",
+    "typescript": "^6.0.3",
+    "vitest": "^3.0.0"
+  }
+}

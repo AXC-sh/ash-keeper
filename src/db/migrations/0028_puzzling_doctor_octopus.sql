@@ -1,0 +1,1 @@
+ALTER TABLE `message_types` DROP COLUMN `track_available_balance`;

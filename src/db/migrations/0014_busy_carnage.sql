@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `tasker_screen_dmetric` text DEFAULT '' NOT NULL;

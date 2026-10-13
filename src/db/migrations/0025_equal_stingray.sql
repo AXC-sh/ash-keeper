@@ -1,0 +1,1 @@
+ALTER TABLE `message_types` ADD `ignored` integer DEFAULT false NOT NULL;

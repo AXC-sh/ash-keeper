@@ -1,0 +1,1 @@
+ALTER TABLE `message_types` ADD `error_if_duplicate_hash` integer DEFAULT false NOT NULL;

@@ -1,0 +1,1 @@
+ALTER TABLE `messages` ADD `extracted_merchant` text;

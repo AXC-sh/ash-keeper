@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `tasker_export_filename` text DEFAULT '' NOT NULL;

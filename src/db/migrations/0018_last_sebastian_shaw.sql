@@ -1,0 +1,1 @@
+ALTER TABLE `message_types` ADD `sort_order` integer DEFAULT 0 NOT NULL;

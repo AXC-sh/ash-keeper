@@ -1,0 +1,1 @@
+ALTER TABLE `messages` DROP COLUMN `computed_fx_rate`;

@@ -1,0 +1,307 @@
+---
+import '../styles/global.css';
+import { SettingsButton } from '../components/SettingsButton.jsx';
+import { SearchButton } from '../components/SearchButton.jsx';
+import { BalanceObfuscationToggle } from '../components/BalanceObfuscationToggle.jsx';
+import { NotificationHost } from '../components/NotificationHost.jsx';
+import { IncomingMessageToast } from '../components/IncomingMessageToast.jsx';
+import { NavUnreadDots } from '../components/NavUnreadDots.jsx';
+
+interface Props {
+  title?: string;
+  activeTab?: 'review' | 'history' | 'triage' | 'ignored';
+}
+
+const { title = 'Ashkeeper', activeTab } = Astro.props;
+---
+
+<!DOCTYPE html>
+<!-- HDD-TODO #79 — the white flash the owner sees survives an emptied
+     cache + hard reload on the real Tunnel URL, meaning it happens
+     *before any HTML byte has even arrived* (TTFB gap) — the inline
+     `style="background-color:#000"` below can't reach that, since the
+     parser needs the bytes first. That flash is the browser's own blank
+     "waiting for page" canvas, which defaults to white regardless of page
+     content. The fix for that specific gap is `color-scheme`, which is
+     read from HTTP response headers / cached page info independent of
+     body parsing and tells the browser to paint its pre-content canvas
+     dark instead of white. Set via both the <meta> tag (head, still needs
+     the response to start arriving) and `color-scheme: dark` in
+     global.css's :root as a second binding of the same signal — kept
+     alongside the html style attribute above as defense in depth, not a
+     replacement for it. -->
+<html lang="en" style="background-color:#000">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="generator" content={Astro.generator} />
+    <title>{title} — Ashkeeper</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <!-- Fonts: Cinzel (default), IBM Plex Sans, Geist, JetBrains Mono, Geist Mono,
+         Tajawal, Cairo, Noto Sans Arabic, Kawkab Mono — all self-hosted as of
+         HDD-TODO #80 (previously a Google Fonts CDN <link>; see
+         src/styles/fonts.css for the @font-face declarations and
+         public/fonts/<family-slug>/LICENSE.txt for per-family OFL
+         provenance, fetched from Google Fonts' own download API). No
+         <link>/<preconnect> to fonts.googleapis.com or fonts.gstatic.com
+         remains — fonts.css is pulled in globally via global.css's own
+         @import, so nothing needs loading here.
+         Weight lists per family (widened from the prior flat 400;500;600 to
+         whatever Google actually serves as distinct static instances) are
+         documented in fonts.css itself now — this is what backs the
+         font-weight slider in SettingsPopup's AppearancePane (item HDD-TODO
+         #12); the slider snaps to exactly these values per font, see
+         FONT_WEIGHTS in SettingsPopup.tsx. -->
+    <!-- Apply stored appearance prefs before first paint to avoid FOUC -->
+    <script is:inline>
+      (function () {
+        try {
+          // HDD-TODO #81 — a value stored before this ticket may still carry
+          // the old ", 'Noto Sans Arabic'" segment (app-wide fallback moved
+          // to .ak-sms-text in global.css); strip it so a returning user's
+          // pre-paint font-family doesn't re-apply it app-wide. Mirrors
+          // stripArabicFallback() in SettingsPopup.tsx — kept inline here
+          // since this script runs before any component module loads.
+          function stripArabicFallback(v) { return v.replace(/,\s*'Noto Sans Arabic'/g, ''); }
+          // Mirrors MAIN_FONT_OPTIONS/ARABIC_FONT_OPTIONS in SettingsPopup.tsx
+          // — kept in sync manually, same reason as stripArabicFallback above
+          // (this script runs before any component module loads, so it can't
+          // import the real lists).
+          var ARABIC_FONT_VALUES = ["'Kawkab Mono', monospace", "'Cairo', sans-serif", "'Noto Sans Arabic', sans-serif", "'Tajawal', sans-serif"];
+          var f = localStorage.getItem('ashkeeper-font');
+          if (f) f = stripArabicFallback(f);
+          var fa = localStorage.getItem('ashkeeper-font-arabic');
+          // HDD-TODO #81/revised — before this fix, the Arabic dropdown wrote
+          // into the same 'ashkeeper-font' key as the Latin one (shared
+          // app-wide --font-family). A returning user who'd picked an Arabic
+          // font under that old design would otherwise have it silently keep
+          // applying app-wide forever — this pre-paint script runs on every
+          // page load before SettingsPopup's own (React-only, Appearance-tab-
+          // only) migration in getStoredFont/getStoredArabicFont ever gets a
+          // chance to. One-time fix-up: move it to the new dedicated key
+          // (if that key isn't already set) and let --font-family fall back
+          // to its CSS default (Cinzel) instead of the migrated-away value.
+          if (f && !fa && ARABIC_FONT_VALUES.indexOf(f) !== -1) {
+            fa = f;
+            try { localStorage.setItem('ashkeeper-font-arabic', fa); } catch (_) {}
+            try { localStorage.removeItem('ashkeeper-font'); } catch (_) {}
+            f = null;
+          }
+          if (f) document.documentElement.style.setProperty('--font-family', f);
+          if (fa) document.documentElement.style.setProperty('--font-arabic', fa);
+          var m = localStorage.getItem('ashkeeper-font-mono');
+          if (m) document.documentElement.style.setProperty('--font-mono', stripArabicFallback(m));
+          var s = localStorage.getItem('ashkeeper-row-spacing');
+          if (s) document.documentElement.style.setProperty('--row-padding', s);
+          var fs = localStorage.getItem('ashkeeper-font-size');
+          if (fs) document.documentElement.style.setProperty('--font-size-root', fs + 'px');
+          var fw = localStorage.getItem('ashkeeper-font-weight');
+          if (fw) document.documentElement.style.setProperty('--font-weight-root', fw);
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body
+    class="min-h-dvh"
+    style="background:#000;color:#e8dfd0;font-family:var(--font-family,'Cinzel',serif);"
+  >
+    <!-- Bonfire glow: ambient warm light pooling at the bottom of the
+         viewport. Rendered BEFORE the canvas (same z-index:0 layer, so DOM
+         order decides stacking) — it must sit underneath the ember
+         particles, not on top of them, or it buries the already-subtle
+         (max 13% opacity) embers in exactly the bottom band where they
+         spawn. Pure CSS, no JS. -->
+    <div
+      aria-hidden="true"
+      class="ak-bonfire-glow"
+      style="position:fixed;left:0;right:0;bottom:0;height:320px;pointer-events:none;z-index:0;"
+    ></div>
+
+    <!-- Ember canvas: fixed behind page content but above the glow above,
+         pointer-events disabled -->
+    <canvas
+      id="ak-canvas"
+      aria-hidden="true"
+      style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;"
+    ></canvas>
+
+    <!-- Tab nav — z-index above canvas. Tab links hide below sm: (640px) —
+         the bottom nav below takes over navigation on mobile so the top
+         bar never has to wrap or scroll horizontally. HDD-TODO #231 —
+         max-width raised 1440px -> 1656px (+15%); kept in sync with
+         <main>'s own max-width below, same as before. Popups (Modal/
+         Drawer) are excluded by construction — antd sizes those on their
+         own, independent of this layout container. -->
+    <header style="border-bottom:1px solid var(--color-border);background:var(--color-surface);position:fixed;top:0;left:0;right:0;z-index:2;">
+      <nav class="flex items-center gap-0 px-4" style="max-width:1656px;margin:0 auto;">
+        <a
+          href="/review"
+          class="mr-6 font-semibold"
+          style="display:inline-flex;align-items:center;gap:8px;color:var(--color-ember);padding:16px 0;font-size:1rem;letter-spacing:.05em;text-decoration:none;font-family:var(--font-family,'Cinzel',serif);"
+        >
+          <img src="/favicon.svg" alt="" width="20" height="20" style="display:block;" />
+          Ashkeeper
+        </a>
+        <a
+          href="/review"
+          data-nav-tab="review"
+          class="hidden sm:inline-block"
+          style={`padding:16px 20px;border-bottom:2px solid ${activeTab === 'review' ? 'var(--color-ember)' : 'transparent'};color:${activeTab === 'review' ? 'var(--color-ember)' : 'var(--color-muted)'};text-decoration:none;font-size:.9rem;font-weight:${activeTab === 'review' ? 700 : 500};transition:color .15s;`}
+        >
+          Review
+        </a>
+        <a
+          href="/history"
+          data-nav-tab="history"
+          class="hidden sm:inline-block"
+          style={`padding:16px 20px;border-bottom:2px solid ${activeTab === 'history' ? 'var(--color-ember)' : 'transparent'};color:${activeTab === 'history' ? 'var(--color-ember)' : 'var(--color-muted)'};text-decoration:none;font-size:.9rem;font-weight:${activeTab === 'history' ? 700 : 500};transition:color .15s;`}
+        >
+          History
+        </a>
+        <a
+          href="/triage"
+          data-nav-tab="triage"
+          class="hidden sm:inline-block"
+          style={`padding:16px 20px;border-bottom:2px solid ${activeTab === 'triage' ? 'var(--color-ember)' : 'transparent'};color:${activeTab === 'triage' ? 'var(--color-ember)' : 'var(--color-muted)'};text-decoration:none;font-size:.9rem;font-weight:${activeTab === 'triage' ? 700 : 500};transition:color .15s;`}
+        >
+          Triage
+        </a>
+        <a
+          href="/ignored"
+          data-nav-tab="ignored"
+          class="hidden sm:inline-block"
+          style={`padding:16px 20px;border-bottom:2px solid ${activeTab === 'ignored' ? 'var(--color-ember)' : 'transparent'};color:${activeTab === 'ignored' ? 'var(--color-ember)' : 'var(--color-muted)'};text-decoration:none;font-size:.9rem;font-weight:${activeTab === 'ignored' ? 700 : 500};transition:color .15s;`}
+        >
+          Ignored
+        </a>
+        <span class="ml-auto" style="display:flex;align-items:center;">
+          <!-- HDD-TODO #28 — magnifying-glass search, opens a Cmd/Ctrl+K
+               command palette (SearchPalette.tsx). Placed first in the icon
+               group, before the balance-eye toggle. Same antd-icon-button
+               treatment as SettingsButton/BalanceObfuscationToggle below, so
+               it's antd-touching and needs client:only too. -->
+          <SearchButton client:only="preact" activeTab={activeTab} />
+          <!-- HDD-TODO #2 — balance/amount obfuscation eye toggle, positioned
+               immediately left of Settings per the user's own ask ("next to
+               the settings button on the top"). Uses @ant-design/icons like
+               SettingsButton below, so it's antd-touching and needs
+               client:only too — see the hydration rule this file already
+               documents just below. -->
+          <BalanceObfuscationToggle client:only="preact" />
+          <!-- Item #33 — now renders an antd icon (SettingOutlined) unconditionally,
+               not just behind the `open` gate SettingsPopup itself sits behind, so
+               this island touches antd/React-compat on every load and needs
+               client:only, not client:load — see the hydration rule in CLAUDE.md /
+               ashkeeper-ui's own instructions and the IncomingMessageToast precedent
+               below. -->
+          <SettingsButton client:only="preact" />
+        </span>
+      </nav>
+    </header>
+
+    <!-- Header is now position:fixed (~60px tall) — main needs matching
+         top clearance plus env(safe-area-inset-top) for notched phones,
+         same pattern as pb-24 clearing the fixed bottom nav below. -->
+    <main
+      class="px-4 pb-24 sm:pb-6"
+      style="max-width:1656px;margin:0 auto;position:relative;z-index:1;padding-top:calc(60px + env(safe-area-inset-top) + 24px);"
+    >
+      <slot />
+    </main>
+
+    <!-- Bottom tab bar — mobile only (sm:hidden), fixed, above the canvas.
+         main gets pb-24 to keep content clear of this bar's height. -->
+    <nav
+      id="ak-bottom-nav"
+      class="sm:hidden flex items-stretch justify-around"
+      style="position:fixed;left:0;right:0;bottom:0;border-top:1px solid var(--color-border);background:var(--color-surface);z-index:2;padding-bottom:env(safe-area-inset-bottom);"
+    >
+      <a
+        href="/review"
+        data-nav-tab="review"
+        style={`flex:1;text-align:center;padding:10px 4px;color:${activeTab === 'review' ? 'var(--color-ember)' : 'var(--color-muted)'};text-decoration:none;font-size:.75rem;font-weight:${activeTab === 'review' ? 700 : 500};border-top:2px solid ${activeTab === 'review' ? 'var(--color-ember)' : 'transparent'};`}
+      >
+        Review
+      </a>
+      <a
+        href="/history"
+        data-nav-tab="history"
+        style={`flex:1;text-align:center;padding:10px 4px;color:${activeTab === 'history' ? 'var(--color-ember)' : 'var(--color-muted)'};text-decoration:none;font-size:.75rem;font-weight:${activeTab === 'history' ? 700 : 500};border-top:2px solid ${activeTab === 'history' ? 'var(--color-ember)' : 'transparent'};`}
+      >
+        History
+      </a>
+      <a
+        href="/triage"
+        data-nav-tab="triage"
+        style={`flex:1;text-align:center;padding:10px 4px;color:${activeTab === 'triage' ? 'var(--color-ember)' : 'var(--color-muted)'};text-decoration:none;font-size:.75rem;font-weight:${activeTab === 'triage' ? 700 : 500};border-top:2px solid ${activeTab === 'triage' ? 'var(--color-ember)' : 'transparent'};`}
+      >
+        Triage
+      </a>
+      <a
+        href="/ignored"
+        data-nav-tab="ignored"
+        style={`flex:1;text-align:center;padding:10px 4px;color:${activeTab === 'ignored' ? 'var(--color-ember)' : 'var(--color-muted)'};text-decoration:none;font-size:.75rem;font-weight:${activeTab === 'ignored' ? 700 : 500};border-top:2px solid ${activeTab === 'ignored' ? 'var(--color-ember)' : 'transparent'};`}
+      >
+        Ignored
+      </a>
+    </nav>
+
+    <!-- HDD-TODO #243 — publish the bottom nav's *measured* height as
+         --ak-bottom-nav-height so anything pinned just above it (currently
+         only ReviewTable's .ak-bulk-actions-bar; see global.css) can sit
+         flush against it by construction instead of guessing a constant.
+         offsetHeight already includes the nav's own
+         `padding-bottom: env(safe-area-inset-bottom)` above, so consumers
+         must use this variable alone and must NOT add env(safe-area-inset-
+         bottom) again on top of it — that was the original bug (#243).
+         The nav's rendered height is not fixed: the Settings > Appearance
+         font-size slider changes --font-size-root, which changes html's
+         root font-size, which changes the nav links' computed `.75rem`
+         (and therefore the nav's own box height) — confirmed by reading
+         global.css's `html { font-size: var(--font-size-root, 18px) }`
+         rule. A ResizeObserver watches the nav's own border-box size
+         directly, so it reacts to that reflow (or a viewport-width
+         change, or anything else that resizes the nav) without needing a
+         second listener on the font-size-change event — it's the actual
+         effect (box resize) being observed, not one specific cause of it. -->
+    <script is:inline>
+      (function () {
+        var nav = document.getElementById('ak-bottom-nav');
+        if (!nav) return;
+        function setNavHeightVar() {
+          document.documentElement.style.setProperty('--ak-bottom-nav-height', nav.offsetHeight + 'px');
+        }
+        setNavHeightVar();
+        if (typeof ResizeObserver !== 'undefined') {
+          new ResizeObserver(setNavHeightVar).observe(nav);
+        } else {
+          // No-ResizeObserver fallback (very old browser) — at least catch
+          // viewport resizes; won't catch a pure font-size-slider reflow
+          // with no viewport change, but that's an acceptable gap for a
+          // browser this old rather than a reason to block on it.
+          window.addEventListener('resize', setNavHeightVar);
+        }
+      })();
+    </script>
+
+    <NotificationHost client:load />
+    <!-- Item #10 — now renders SmsBodyModal (antd Modal/Drawer) on click,
+         so it's antd-touching and must be client:only, not client:load —
+         an antd component is evaluated during SSR even while closed/null,
+         which breaks under Preact (see the hydration rule in CLAUDE.md /
+         ashkeeper-ui's own instructions). It was safely client:load before
+         this item, when it only ever returned null. -->
+    <IncomingMessageToast client:only="preact" activeTab={activeTab} />
+    <!-- Item #9 — deliberately adds JS to otherwise zero-JS nav chrome; see
+         NavUnreadDots.tsx's own top-of-file comment for why. No antd here,
+         so client:load (same as NotificationHost) is safe. -->
+    <NavUnreadDots client:load activeTab={activeTab} />
+
+    <!-- Canvas animation — module script, deferred automatically by browser -->
+    <script>
+      import '../scripts/canvas-animation.ts';
+    </script>
+  </body>
+</html>

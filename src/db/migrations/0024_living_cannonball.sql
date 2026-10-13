@@ -1,0 +1,1 @@
+ALTER TABLE `messages` ADD `custom_note` text;

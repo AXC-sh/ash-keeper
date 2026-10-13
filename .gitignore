@@ -1,0 +1,75 @@
+# Dependencies
+node_modules/
+
+# Astro / build output
+dist/
+.astro/
+.output/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# SQLite (WAL mode leaves -wal/-shm sidecar files)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+/data/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editor / OS
+.DS_Store
+.idea/
+*.suo
+*.swp
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Generated Tasker exports (contain Cloudflare Access credentials — never commit)
+*.prj.xml
+*.tsk.xml
+
+# ShipStudio metadata
+.shipstudio/
+
+# Generated knowledge graph (regenerate via `graphify update .`)
+graphify-out/
+
+# Playwright MCP working directory
+.playwright-mcp/
+
+# Ad-hoc verification screenshots
+review-*.png
+
+# Local Claude Code settings (machine-specific hook paths, not shared config)
+.claude/settings.json
+
+# HDD Todo
+HDD-TODO.md
+
+# macOS AppleDouble sidecar files (created when the repo is touched over SMB/AFP)
+._*
+
+# Private working logs and Claude Code project config — local only, never published
+# (they carry real dates, message/transaction IDs and personal narrative)
+CLAUDE.md
+.claude/
+docs/PROGRESS.md
+docs/PROGRESS.archive.md
+docs/SESSION-HANDOFF.md
+docs/PRD.md
+docs/design/
+docs/mockups/
+src/pages/fahedpis.ts

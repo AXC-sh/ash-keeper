@@ -1,0 +1,25 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import { TriageTable } from '../components/TriageTable.jsx';
+import { StatusCountBadge } from '../components/StatusCountBadge.jsx';
+import TableSkeleton from '../components/TableSkeleton.astro';
+import { db } from '../db/index.js';
+import { messages, messageTypes } from '../db/schema.js';
+import { eq, desc, getTableColumns } from 'drizzle-orm';
+
+const pending = db.select({ ...getTableColumns(messages), typeName: messageTypes.name })
+  .from(messages)
+  .leftJoin(messageTypes, eq(messages.typeId, messageTypes.id))
+  .where(eq(messages.status, 'pending_triage'))
+  .orderBy(desc(messages.smsTs))
+  .all();
+---
+
+<AppLayout title="Triage" activeTab="triage">
+  <h2 style="font-size:1.1rem;font-weight:600;color:var(--color-text);margin-bottom:20px;">
+    Triage
+    <StatusCountBadge statuses={['pending_triage']} initialCount={pending.length} client:load />
+  </h2>
+  <TableSkeleton chips={2} />
+  <TriageTable initialMessages={pending} client:only="preact" />
+</AppLayout>

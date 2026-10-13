@@ -1,0 +1,1 @@
+ALTER TABLE `message_types` ADD `static_amount` text;

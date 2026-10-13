@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `tasker_project_name` text DEFAULT 'Ashkeeper' NOT NULL;

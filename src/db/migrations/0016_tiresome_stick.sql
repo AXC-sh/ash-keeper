@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `extra_allowed_hosts` text DEFAULT '[]' NOT NULL;

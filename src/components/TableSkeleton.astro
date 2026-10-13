@@ -1,0 +1,107 @@
+---
+// Static placeholder for the client:only="preact" table islands — see
+// global.css's .ak-skeleton-bar comment. Ships with zero JS; the matching
+// table component removes the #table-skeleton element once it mounts
+// (useRemoveSkeleton.ts).
+//
+// Two variants, toggled purely via the same sm: (640px) breakpoint the
+// real table/card switch uses (useIsMobile.ts) — below 640px the real
+// content is MobileCardList's stacked cards, not a table, so a table-
+// shaped shimmer there would be showing the wrong layout while loading.
+interface Props {
+  rows?: number;
+  // Optional static header shown above the skeleton body, matching the
+  // heading the real table component renders once mounted (e.g.
+  // ReviewTable's "Pending Review" h2) — without this, the page has no
+  // heading at all until hydration, since layout chrome (AppLayout) never
+  // carried a per-page title. count comes from the same SSR-side query the
+  // real heading's StatusCountBadge seeds its initialCount from, so the
+  // number is correct from first paint, no placeholder-then-real flash.
+  heading?: string;
+  count?: number;
+  // HDD-TODO #207 — number of chips MobileFilterChips will render for this
+  // table once mounted (Review/History: 6, Triage/Ignored: 2) — see each
+  // table's own MOBILE_FILTERS array, single source of truth this mirrors
+  // only for sizing, not for content. Omit/0 renders no chip placeholder
+  // row at all (this component's own pre-#203 behavior).
+  chips?: number;
+}
+const { rows = 4, heading, count, chips = 0 } = Astro.props;
+const CHIP_SKELETON_WIDTHS = [64, 52, 96, 88, 72, 60];
+---
+<div id="table-skeleton">
+  {heading && (
+    <div style="margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+      <h2 style="font-size:1.1rem;font-weight:600;color:var(--color-text);margin:0;">
+        {heading}
+        {!!count && (
+          <span style="margin-left:8px;background:var(--color-border);color:var(--color-muted);border-radius:12px;padding:2px 10px;font-size:0.75rem;font-weight:700;">
+            {count}
+          </span>
+        )}
+      </h2>
+    </div>
+  )}
+  {chips > 0 && (
+    // Mirrors MobileFilterChips.tsx's own chip row sizing (#206: 20px
+    // marginBottom, 12px paddingBottom) so mounting the real chip row
+    // doesn't shift the card list below it.
+    <div class="ak-skeleton-chips" style="gap:8px;margin-bottom:20px;padding-bottom:12px;">
+      {Array.from({ length: chips }).map((_, i) => (
+        <div class="ak-skeleton-bar" style={`height:24px;width:${CHIP_SKELETON_WIDTHS[i % CHIP_SKELETON_WIDTHS.length]}px;border-radius:14px;flex-shrink:0;`}></div>
+      ))}
+    </div>
+  )}
+  <div class="hidden sm:block" style="border:1px solid var(--color-border);border-radius:6px;overflow:hidden;">
+    <div class="ak-skeleton-bar" style="height:56px;border-radius:0;border-bottom:1px solid var(--color-border);"></div>
+    {Array.from({ length: rows }).map((_, i) => (
+      <div
+        style={`display:flex;align-items:center;padding:16px;${i < rows - 1 ? 'border-bottom:1px solid var(--color-border);' : ''}`}
+      >
+        <div class="ak-skeleton-bar" style="height:16px;width:100%;"></div>
+      </div>
+    ))}
+  </div>
+  <div class="ak-skeleton-cards" style="flex-direction:column;gap:12px;">
+    {Array.from({ length: Math.min(rows, 3) }).map(() => (
+      <div style="border:1px solid var(--color-border);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;">
+          <div class="ak-skeleton-bar" style="height:18px;width:18px;border-radius:4px;"></div>
+          <div class="ak-skeleton-bar" style="height:16px;width:16px;border-radius:50%;"></div>
+        </div>
+        {Array.from({ length: 3 }).map(() => (
+          <div>
+            <div class="ak-skeleton-bar" style="height:9px;width:70px;margin-bottom:6px;"></div>
+            <div class="ak-skeleton-bar" style="height:15px;width:60%;"></div>
+          </div>
+        ))}
+        <div style="display:flex;gap:8px;padding-top:8px;border-top:1px solid var(--color-border);">
+          <div class="ak-skeleton-bar" style="height:28px;width:80px;"></div>
+          <div class="ak-skeleton-bar" style="height:28px;width:70px;"></div>
+        </div>
+      </div>
+    ))}
+  </div>
+</div>
+
+<style>
+  /* .sm:hidden alone can't govern this element's display — the sibling's
+     inline style="display:flex" would always win over a class-based rule
+     regardless of media query, since inline style beats any stylesheet
+     specificity short of !important. Scoped class controls display fully
+     instead of splitting it between a class and an inline style. */
+  .ak-skeleton-cards {
+    display: none;
+  }
+  .ak-skeleton-chips {
+    display: none;
+  }
+  @media (max-width: 639px) {
+    .ak-skeleton-cards {
+      display: flex;
+    }
+    .ak-skeleton-chips {
+      display: flex;
+    }
+  }
+</style>

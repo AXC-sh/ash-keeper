@@ -1,0 +1,1095 @@
+@import "tailwindcss";
+@import "./fonts.css";
+
+/* HDD-TODO #57 — enables the browser's native View Transitions API for
+   same-origin navigations across Astro pages (Review/History/Triage/etc). */
+@view-transition {
+  navigation: auto;
+}
+
+/* HDD-TODO #79 — "navigating between tabs flashes white." This is a plain
+   cross-document view-transition setup (no Astro ClientRouter/
+   <ViewTransitions> — just the native @view-transition rule above), so the
+   browser's own UA stylesheet supplies the default crossfade animation
+   between ::view-transition-old(root) and ::view-transition-new(root),
+   including `mix-blend-mode: plus-lighter` on both layers while they
+   overlap. plus-lighter ADDS each layer's RGB values (clamped at 255)
+   rather than compositing normally — on this AMOLED palette (light body
+   text, ember-orange accents, antd table text on both the outgoing and
+   incoming page) that sums past white for the ~0.25s the two snapshots
+   overlap, especially across a full table swap.
+   First attempt overrode `mix-blend-mode: normal` on both
+   pseudo-elements instead of disabling the crossfade outright, on the
+   theory that a normal dissolve wouldn't sum brightness. `ashkeeper-qa`
+   verified via getComputedStyle that the override *was* applying during
+   real transitions — and the flash still happened on every navigation
+   (owner-supplied screen recording, frame-by-frame brightness
+   analysis: 3 spikes to ~250/255 mean brightness, each decaying smoothly
+   over ~200ms, exactly matching the crossfade's own duration and easing —
+   a real compositing artifact, not a one-frame TTFB/FOUC gap). Whatever
+   the exact remaining mechanism (mix-blend-mode alone clearly wasn't
+   sufficient to prevent every visible artifact of the two overlapping,
+   independently-animating snapshots), the robust fix is to remove the
+   overlap entirely rather than keep patching the blend math: disabling
+   the animation makes old/new an instant swap with no simultaneous
+   crossfade window, so there's nothing left to blend or sum. Kept
+   alongside (not replacing) the mix-blend-mode override as defense in
+   depth in case some browser path still animates a crossfade despite
+   `animation: none` (e.g. reduced-motion user overrides). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: none;
+}
+
+/* HDD-TODO #79 follow-up — owner still saw the white flash on every
+   navigation after the mix-blend-mode fix above, and ashkeeper-qa
+   confirmed via getComputedStyle at actual transition time that
+   mix-blend-mode: normal *is* applied on every tab pair/viewport tested
+   (verification pass) — so the blend-sum theory wasn't the
+   whole story. Second, likely cause: Review/History/Triage/Ignored have
+   different row counts, so the old and new page snapshots are usually
+   different heights. The transition container's own background isn't
+   set by the UA stylesheet, so wherever one snapshot is shorter than the
+   other, the gap shows through to whatever's beneath — the browser's
+   default canvas paint, which is white, not this app's black. Pin the
+   container's background to the app's own bg color so any exposed gap is
+   black instead of white, independent of the blend-mode math above. */
+::view-transition,
+::view-transition-group(root),
+::view-transition-image-pair(root) {
+  background-color: var(--color-bg);
+}
+
+/* Kawkab Mono (HDD-TODO #16) — the one selectable font not served from
+   Google Fonts' CDN like every other option in SettingsPopup.tsx's
+   FONT_OPTIONS, so it's vendored locally under public/fonts/kawkab-mono/.
+   See LICENSE.txt in that directory for provenance (MIT, typeface-kawkabmono
+   npm package, original design by Khaled Hosny / makkuk.com). Weight labels
+   (400/700/900) mirror the package's own @font-face metadata verbatim. */
+@font-face {
+  font-family: 'Kawkab Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('/fonts/kawkab-mono/KawkabMono-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Kawkab Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('/fonts/kawkab-mono/KawkabMono-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Kawkab Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 900;
+  src: url('/fonts/kawkab-mono/KawkabMono-900.woff2') format('woff2');
+}
+
+@theme {
+  /* AMOLED palette — PRD §11 */
+  --color-bg: #000000;
+  --color-surface: #131110;
+  --color-border: #3a332c;
+  --color-text: #e8dfd0;
+  --color-muted: #8a8177;
+  /* HDD-TODO #333 — form-field labels: a step brighter than --color-muted
+     (4.6:1 on the dialog) but below --color-text so values stay dominant.
+     A 50/50 mix of the two existing tokens, not a new hue. */
+  --color-label: color-mix(in srgb, var(--color-text) 50%, var(--color-muted));
+  /* HDD-TODO #333 — placeholder text: 72% --color-muted over the field surface
+     (#0a0908) = #665f58, 3.17:1 on the field (was antd's cold grey, ~2.1:1).
+     Stays well below hint/muted text (5.2:1) and labels (9.3:1). Mirrored by
+     PLACEHOLDER_COLOR in antd-theme.ts (field-tokens.test.ts checks it). */
+  --color-placeholder: color-mix(in srgb, var(--color-muted) 72%, #0a0908);
+  --color-ember: #c06d14;
+  --color-danger: #8b3a2a;
+  --color-success: #5b7553;
+
+  /* Typography */
+  /* HDD-TODO #81 — 'Noto Sans Arabic' is deliberately NOT appended here.
+     Previously every font stack (app-wide included) carried it as a
+     fallback, so any Arabic text anywhere in the app silently rendered in
+     Noto Sans Arabic. Per CLAUDE.md, that fallback-append is meant for SMS
+     body text specifically, not the whole document — see .ak-sms-text
+     below, which is the only place it's still appended. */
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+html {
+  /* Root font-size — everything in the app is rem-based off this value.
+     Default 18px (112.5% of the 16px browser default), user-adjustable via
+     the Settings > Appearance slider (SettingsPopup.tsx's applyFontSize,
+     ashkeeper-font-size in localStorage). antd's own token.fontSize is
+     derived from the same value in antd-theme.ts / useFontSize.ts, since
+     antd's px-based tokens don't inherit this rem scaling on their own. */
+  font-size: var(--font-size-root, 18px);
+  /* HDD-TODO #79 — second binding of the same signal as AppLayout.astro's
+     <meta name="color-scheme" content="dark">; the palette is fixed
+     AMOLED black, never toggled, so this is always "dark". */
+  color-scheme: dark;
+}
+
+html, body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  /* --font-family is the live, user-selectable override (SettingsPopup's
+     applyFont / AppLayout.astro's pre-paint inline script both write it on
+     <html>); --font-sans is the Tailwind @theme static fallback. Reading
+     --font-family first here — not just relying on <body>'s own inline
+     style in AppLayout.astro to win on specificity — means every element
+     that matches this selector directly picks up the live value. */
+  font-family: var(--font-family, var(--font-sans));
+  /* HDD-TODO #12 — user-adjustable weight for the primary Font picker
+     (SettingsPopup's applyFontWeight / AppLayout.astro's pre-paint script).
+     Inherited by everything under <body>, including antd content (antd's
+     Button is the one exception — antd-theme.ts hardcodes its fontWeight
+     token to 500 regardless of this value). */
+  font-weight: var(--font-weight-root, 400);
+}
+
+/* Native checkboxes default to browser blue; antd's own Checkbox already
+   picks up colorPrimary from antd-theme.ts and needs no override here. */
+input[type="checkbox"] {
+  accent-color: var(--color-ember);
+}
+
+/* No scrollbar styling existed anywhere in the app before this — every
+   scroll area (Settings panes, tables, etc.) rendered the browser's raw
+   default scrollbar, a light grey bar that reads as visibly out of place
+   against the AMOLED black + warm-tone palette. Themed globally rather
+   than per-component since the mismatch is universal, not specific to any
+   one scroll container. Firefox via scrollbar-width/scrollbar-color;
+   Chrome/Safari/Edge via the ::-webkit-scrollbar pseudo-elements (no
+   standard property covers both). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) #0a0908;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: #0a0908;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 5px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #4a4038;
+}
+
+/* HDD-TODO #81, revised — 'Noto Sans Arabic' fallback and --font-arabic (the
+   user's actual chosen font, from AppearancePane's "Arabic fonts" dropdown)
+   are both scoped to elements that render actual SMS message body text
+   (SmsBodyWell, SmsBodyModal, the inline SMS previews in TriageTable/
+   BulkImportPane's staging table/SearchPalette results, ManualMessageDialog's
+   compose textarea, TypeBuilder's raw-sample text) — not app-wide, and not
+   applied to general free-text input elsewhere (account names, bank display
+   names). Originally (#81) the Latin/Arabic font dropdowns shared one
+   --font-family value app-wide, with only the Noto Sans Arabic *fallback*
+   scoped to SMS text; picking an Arabic font there changed the whole UI's
+   font, not just SMS body text, which read as a bug once #9/#10/#11/#17's
+   Banks redesign made the Settings dialog itself render in whatever font was
+   picked. --font-arabic is now independent of --font-family (AppearancePane
+   writes it via a separate applyArabicFont, its own localStorage key) — the
+   Latin dropdown governs general UI chrome only, the Arabic dropdown governs
+   only SMS body text, with --font-arabic-fallback (Noto Sans Arabic) still
+   appended after it for glyph coverage on any character the chosen font
+   itself doesn't cover. .ak-sms-text is the shared class for the (more
+   common) case of an element with no explicit fontFamily override, i.e. it
+   would otherwise just inherit --font-family from <body>; a few elements
+   hardcode --font-sans/--font-mono instead of --font-family as their own
+   Latin fallback (SmsBodyModal, SmsBodyWell, TypeBuilder's raw-sample
+   textarea) — --font-arabic still goes first for all of them. */
+:root {
+  --font-arabic: 'Kawkab Mono', monospace;
+  --font-arabic-fallback: 'Noto Sans Arabic', sans-serif;
+  /* Single source for the toast host's side clearance — .ak-notification-host
+     reads this for both `left` and `right` so they can never drift apart
+     (the bug that shipped: right pinned via inline style, left unset,
+     toasts overflowed the left edge on narrow viewports). The mobile media
+     query below only reassigns this variable, it doesn't add competing
+     left/right declarations. */
+  --ak-toast-clearance: 20px;
+  /* Owner ask (2026-08) — FAHEDPI's Pressed state should read as a slight
+     scale-down AND a downward shift, applied consistently across every
+     interactive element in the app (plain buttons, antd's own .ant-btn, and
+     every bespoke icon-button/pill class below), not just the plain-<button>
+     blanket rule's scale-only transform it used to be. One shared value so
+     "how much" stays centralized and tunable from a single place instead of
+     the literal transform string being repeated at N call sites. */
+  --ak-press-transform: scale(0.97) translateY(1px);
+  /* Mobile card glass-panel fill — card-spec-sheet.html §01 Idle state.
+     Named per CLAUDE.md's "no raw hex scattered through components" rule;
+     the three black shadow layers stay inline in MobileCardList since they
+     compose with these via commas rather than standing alone. */
+  --color-card-glass: rgba(255, 255, 255, 0.055);
+  --color-card-glass-border: rgba(255, 255, 255, 0.07);
+  --color-card-glass-inset: rgba(255, 255, 255, 0.07);
+  /* HDD-TODO #306 — mobile card FAHEDPIS states beyond Idle. Only Selected,
+     Error and Disabled are implemented (owner-scoped); Focus/Hover/Active/
+     Pressed stay specced-but-unbuilt in card-spec-sheet.html §01 since
+     nothing on a mobile card triggers them. Each value is the real
+     --color-ember/--color-danger primitive at the alpha the sheet specifies,
+     via color-mix() rather than a new hex — "one color, three notations"
+     per the sheet's own §02 rule. */
+  --color-card-error-fill: color-mix(in srgb, var(--color-danger) 9%, transparent);
+  --color-card-error-border: color-mix(in srgb, var(--color-danger) 40%, transparent);
+  --color-card-selected-wash: color-mix(in srgb, var(--color-ember) 16%, transparent);
+  --color-card-selected-border: color-mix(in srgb, var(--color-ember) 40%, transparent);
+}
+.ak-sms-text {
+  font-family: var(--font-arabic), var(--font-sans), var(--font-arabic-fallback);
+}
+
+/* Items 18/19.1/19.2 — NotificationHost's estus-flask toast system. */
+@keyframes estus-drain {
+  from { transform: scaleY(1); }
+  to { transform: scaleY(0); }
+}
+
+@keyframes ember-float {
+  0% { transform: translateY(0) translateX(0); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translateY(-48px) translateX(6px); opacity: 0; }
+}
+
+@keyframes estus-toast-in {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* Toasts sit at bottom:20px on desktop, but the mobile bottom tab bar
+   (AppLayout.astro, sm:hidden) occupies that same space below 640px — push
+   the toast stack up above it there instead of overlapping. */
+.ak-notification-host {
+  bottom: 20px;
+  left: var(--ak-toast-clearance);
+  right: var(--ak-toast-clearance);
+}
+
+/* HDD-TODO #26 — KVP card copy button (KvpCard.tsx). Hidden until the card
+   is hovered; touch devices (no hover capability) show it always via the
+   @media branch below, since there's no hover state to reveal it there. */
+.ak-kvp-card .ak-kvp-copy-btn {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.ak-kvp-card:hover .ak-kvp-copy-btn,
+.ak-kvp-card .ak-kvp-copy-btn:focus-visible {
+  opacity: 1;
+}
+.ak-kvp-card .ak-kvp-copy-btn:hover {
+  background: rgba(192, 109, 20, 0.15);
+}
+/* Fix 3 (2026-08) — this class was excluded from the blanket plain-<button>
+   :active rule below (it has its own Hover tint instead of the blanket
+   invert), which meant it had no Pressed feedback at all before this. Same
+   shared --ak-press-transform every other clickable element in the app now
+   uses, plus a slightly stronger tint than :hover's so Pressed still reads
+   as a step further than Hover. */
+.ak-kvp-card .ak-kvp-copy-btn:active {
+  background: rgba(192, 109, 20, 0.25);
+  transform: var(--ak-press-transform);
+}
+@media (hover: none) {
+  .ak-kvp-card .ak-kvp-copy-btn {
+    opacity: 1;
+  }
+}
+
+/* HDD-TODO #178 — From/To cell edit icon (AccountCell.tsx), same hover-
+   reveal pattern as the KVP copy button just above: hidden until the cell
+   is hovered, always shown on touch devices via the @media branch.
+   HDD-TODO #224 — the "override this account" icon sits to the edit icon's
+   left, sharing the same hover-reveal/tint rules so the pair shows and
+   hides together. */
+.ak-account-cell .ak-account-cell-edit-btn,
+.ak-account-cell .ak-account-cell-override-btn {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.ak-account-cell:hover .ak-account-cell-edit-btn,
+.ak-account-cell .ak-account-cell-edit-btn:focus-visible,
+.ak-account-cell:hover .ak-account-cell-override-btn,
+.ak-account-cell .ak-account-cell-override-btn:focus-visible {
+  opacity: 1;
+}
+.ak-account-cell .ak-account-cell-edit-btn:hover,
+.ak-account-cell .ak-account-cell-override-btn:hover {
+  background: rgba(192, 109, 20, 0.15);
+  color: var(--color-text);
+}
+/* Fix 3 (2026-08) — same reasoning as .ak-kvp-copy-btn's :active rule above:
+   excluded from the blanket rule, had no Pressed state before this. */
+.ak-account-cell .ak-account-cell-edit-btn:active,
+.ak-account-cell .ak-account-cell-override-btn:active {
+  background: rgba(192, 109, 20, 0.25);
+  color: var(--color-text);
+  transform: var(--ak-press-transform);
+}
+@media (hover: none) {
+  .ak-account-cell .ak-account-cell-edit-btn,
+  .ak-account-cell .ak-account-cell-override-btn {
+    opacity: 1;
+  }
+}
+
+/* HDD-TODO #237 follow-up — Category/Tag glyph badges (Amount cell,
+   CategoryTagBadges.tsx). No room for an adjacent edit icon like the
+   From/To pattern above in a 24px square, so hover overlays a pencil icon
+   over the glyph instead, under an opaque ember fill (deliberately opaque,
+   not the translucent tint the From/To edit icon uses above — the glyph
+   underneath needs to be fully covered, not just tinted). Only rendered
+   for an editable badge (onCategoryClick/onTagsClick provided), so a
+   disabled badge on a non-editable HistoryTable row never gets this markup
+   at all. */
+.ak-category-tag-badge-edit-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  background: var(--color-ember);
+  color: #ffffff;
+  transition: opacity 0.12s ease;
+}
+.ak-category-tag-badge:not(:disabled):hover .ak-category-tag-badge-edit-icon,
+.ak-category-tag-badge:focus-visible .ak-category-tag-badge-edit-icon {
+  opacity: 1;
+}
+/* No @media (hover: none) always-on branch, unlike the From/To edit icon
+   above — that icon sits beside its cell's value (a separate tap target
+   from the value itself), so touch needed a permanent visual cue it
+   exists. This icon covers the glyph; the whole badge is already the tap
+   target either way, so forcing it visible on touch would just hide the
+   category/tag value permanently on mobile for no benefit. */
+
+/* Currency-overrides inline mapper (Amount cell, CurrencyLabel.tsx) — same
+   hover-reveal/tint/press treatment as the From/To override icon above,
+   just under its own class pair since this icon lives in the Amount cell
+   rather than inside AccountCell. Idle: width/height/color/etc set inline
+   on the button itself (see CurrencyLabel.tsx), matching AccountCell's own
+   convention of inline idle styles + CSS-only state transitions. */
+.ak-currency-cell .ak-currency-cell-override-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; flex-shrink: 0; padding: 0;
+  border: none; background: transparent; color: var(--color-muted);
+  cursor: pointer; font-size: 0.8rem; border-radius: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.ak-currency-cell:hover .ak-currency-cell-override-btn,
+.ak-currency-cell .ak-currency-cell-override-btn:focus-visible {
+  opacity: 1;
+}
+.ak-currency-cell .ak-currency-cell-override-btn:hover {
+  background: rgba(192, 109, 20, 0.15);
+  color: var(--color-text);
+}
+.ak-currency-cell .ak-currency-cell-override-btn:active {
+  background: rgba(192, 109, 20, 0.25);
+  color: var(--color-text);
+  transform: var(--ak-press-transform);
+}
+@media (hover: none) {
+  .ak-currency-cell .ak-currency-cell-override-btn {
+    opacity: 1;
+  }
+}
+
+/* HDD-TODO #183 (revised — the owner's "FAHEDPI" spec, now a
+   standing convention in CLAUDE.md: every interactive element needs
+   Focus/Active/Hover/Error/Disabled/Pressed/Idle states). First pass here
+   used a filter-based brightness lift for Hover; that's been replaced —
+   Hover is now a full background↔foreground INVERSION, not a lift, and
+   Focus is a fully opaque colorPrimary ring, not translucent. Covers ~40
+   custom icon/text buttons across KvpCard/SmsBodyModal/
+   ManualMessageDialog/NotificationHost/BalanceObfuscationToggle/
+   BulkImportPane/TypeBuilder/SettingsButton/SearchButton/SettingsPopup
+   that don't go through antd's Button (which gets the identical inversion
+   from the Button component tokens in antd-theme.ts instead — excluded
+   here via :not(.ant-btn) so the two treatments don't stack). Same
+   light-bg/dark-text pair antd-theme.ts's defaultHoverBg/Color use, for a
+   consistent inverted-pill look app-wide. !important because these are
+   plain buttons that otherwise carry their own inline background/color —
+   the whole point of "invert" is that it overrides whatever idle colors a
+   given button chose, uniformly.
+   .ak-kvp-copy-btn/.ak-account-cell-edit-btn/.ak-account-cell-override-btn/
+   .ak-currency-cell-override-btn are excluded: all four are tiny (~20px)
+   icon-only affordances nested inside an already-interactive card (KvpCard,
+   AccountCell, CurrencyLabel's Amount cell) with their own purpose-built
+   hover-reveal + tint treatment tailored to that context — a full opaque
+   light pill at that scale would visually overwhelm the card around it, so
+   they keep their existing (still real, just not literal-inversion) hover/
+   focus states instead of inheriting this blanket rule.
+   .ak-account-select-trigger (FireflyAccountSelect.tsx, HDD-TODO #198) is
+   excluded for the opposite reason — it's too LARGE, not too small: a
+   full-width form-field control, not an icon button. A full opaque
+   background swap read as a "flashbang" at that size. Keeps its own
+   quieter border-color hover/pressed state (see the component's own
+   comment on triggerStyle) instead of inheriting this rule.
+   .ak-status-pill-btn (StatusPill.tsx, owner-reported 2026-08) is excluded
+   for a third reason — it wraps an already-colored antd Tag (success/gold/
+   error/default), not a neutral icon. An opaque cream fill painted inside
+   its 2px padding visually clashed with the Tag's own semantic color
+   underneath. Gets its own hover/active rule below instead, which lifts/
+   brightens the Tag itself rather than painting over it. */
+button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.ak-account-cell-override-btn):not(.ak-currency-cell-override-btn):not(.ak-account-select-trigger):not(.ak-status-pill-btn):not(:disabled):hover {
+  background-color: var(--color-text) !important;
+  color: var(--color-surface) !important;
+}
+button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.ak-account-cell-override-btn):not(.ak-currency-cell-override-btn):not(.ak-account-select-trigger):not(.ak-status-pill-btn):not(:disabled):active {
+  background-color: #9c5610 !important;
+  color: #ffffff !important;
+  transform: var(--ak-press-transform);
+}
+
+/* Fix 1 (2026-08) — StatusPillButton's own Hover/Active, excluded from the
+   blanket rule above (see its comment). Rather than a flat fill behind the
+   Tag, this lifts/brightens the Tag's own colors in place (filter:
+   brightness, which scales whatever color is actually there — success
+   green, gold, error red, default gray — uniformly, so it complements
+   every variant without needing a per-color rule). Owner explicitly didn't
+   want a size change on hover (an earlier pass added scale(1.06) here,
+   removed per feedback) — brightness alone carries the "this is clickable"
+   signal. Active goes one step brighter and
+   swaps to the shared --ak-press-transform (Fix 3) for the press feedback. */
+.ak-status-pill-btn {
+  transition: filter 120ms ease, transform 120ms ease;
+}
+.ak-status-pill-btn:hover {
+  filter: brightness(1.35);
+}
+.ak-status-pill-btn:active {
+  filter: brightness(1.55);
+  transform: var(--ak-press-transform);
+}
+/* HDD-TODO #198 follow-up — antd's DatePicker/TimePicker clear ("×")
+   control is a real 16×16 <button class="ant-picker-clear"> with no
+   .ant-btn class, so it correctly picks up the invert rule above (the
+   owner wants that — the light fill shining through the icon's carved-out
+   X shape is the intended look) but antd itself never sets a
+   border-radius on it outside :focus-visible, so the invert painted a
+   flat square behind a round-looking icon. Round it, don't exclude it. */
+.ant-picker-clear {
+  border-radius: 50%;
+}
+
+/* HDD-TODO #224 follow-up — AccountOverridesPane's "Original account name"
+   input (SettingsPopup.tsx) is a bare inline-styled native <input> with no
+   CSS class, so it had no hover feedback and relied on the UA default
+   focus outline. Same reasoning as .ak-account-select-trigger above: the
+   FAHEDPI blanket Hover rule (full background/foreground invert) is for
+   icon/pill buttons, not a text field — inverting a text input would make
+   placeholder/typed text unreadable — so this gets its own quieter
+   border-color + background step for Hover, and an explicit opaque
+   colorPrimary ring for Focus per the FAHEDPI Focus rule (replacing the UA
+   default rather than stacking with it). Scoped to AccountOverridesPane's
+   own editable input only — other INPUT_STYLE call sites elsewhere in
+   SettingsPopup.tsx are unaffected. */
+.ak-override-input {
+  /* Idle background/border live here, not in the inline INPUT_STYLE spread
+     on the element (its background/border are explicitly unset to
+     `undefined` at the call site) — an inline style always wins over a
+     stylesheet rule on the same property regardless of selector
+     specificity, so :hover/:focus-visible below would be permanently dead
+     if INPUT_STYLE's background/border stayed inline. */
+  background: #0a0908;
+  border: 1px solid var(--color-border);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.ak-override-input:hover {
+  border-color: #5a4f42;
+  background: #0f0d0b;
+}
+.ak-override-input:focus-visible {
+  /* Inset, not outline+offset — this input sits inside a scrollable
+     overflow:auto pane (SettingsPopup's body wrapper), which clips
+     anything an outside-offset outline pokes past its edge/padding.
+     An inset ring lives entirely within the input's own border-box, so
+     it can never get clipped regardless of scroll position or padding. */
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-ember);
+  border-color: var(--color-ember);
+}
+button:not(.ant-btn):focus-visible {
+  outline: 2px solid var(--color-ember);
+  outline-offset: 2px;
+}
+button:not(.ant-btn):disabled {
+  cursor: not-allowed;
+}
+
+/* Primary/danger (antd's "solid" variant — type="primary", and
+   danger:true OK buttons in modal.confirm calls, which default to
+   type="primary") need the same Hover inversion, but antd's own
+   solid-variant CSS (button/style/variant.js) hardcodes
+   text-color-hover = text-color unconditionally for this variant — there's
+   no ComponentToken slot in antd-theme.ts to override just the hover text
+   color for it, unlike the default/outlined buttons handled entirely via
+   tokens above. Swaps each variant's own two idle colors (colorPrimary/
+   colorTextLightSolid for primary, colorError/colorTextLightSolid for
+   danger) — literally inverted, not new colors. !important beats antd's
+   injected CSS-in-JS regardless of stylesheet insertion order. */
+.ant-btn-variant-solid.ant-btn-color-primary:not(:disabled):not(.ant-btn-disabled):hover {
+  background-color: #ffffff !important;
+  color: var(--color-ember) !important;
+  border-color: var(--color-ember) !important;
+}
+.ant-btn-variant-solid.ant-btn-color-dangerous:not(:disabled):not(.ant-btn-disabled):hover {
+  background-color: #ffffff !important;
+  color: var(--color-danger) !important;
+  border-color: var(--color-danger) !important;
+}
+
+/* Fix 3 (2026-08) — antd's own Button already gets Hover/Focus/Disabled
+   treatment via component tokens (antd-theme.ts's Button.defaultHoverBg/
+   etc.) and the two solid-variant :hover rules above, but no Active/Pressed
+   transform — transforms aren't a token type antd exposes, so this has to
+   live here rather than in antd-theme.ts. Same shared --ak-press-transform
+   as every other clickable element in the app (both :not() clauses mirror
+   the disabled guards the two hover rules above already use). */
+.ant-btn:not(:disabled):not(.ant-btn-disabled):active {
+  transform: var(--ak-press-transform);
+}
+
+@media (max-width: 639px) {
+  :root {
+    --ak-toast-clearance: 10px;
+  }
+  /* HDD-TODO #308 — same defect #243 fixed on .ak-bulk-actions-bar, in a
+     second place: the offset used to be a hand-guessed
+     `calc(56px + env(safe-area-inset-bottom) + 12px)`, which both overstated
+     the nav's real height (~43px in practice, and not a fixed number — see
+     AppLayout.astro's --ak-bottom-nav-height comment) and double-counted
+     env(safe-area-inset-bottom), which the nav's own box already applies as
+     padding. Fixed by reading the nav's own measured height instead of
+     guessing at it — see AppLayout.astro's ResizeObserver. Do NOT re-add
+     `+ env(safe-area-inset-bottom)` here: --ak-bottom-nav-height is
+     nav.offsetHeight, which already carries that inset. The trailing
+     `+ 12px` is intentional — the toast stack's own clearance above the nav,
+     not part of the nav-height guess — so it's kept outside the var(). The
+     `56px` fallback only covers the brief pre-JS/no-JS window before that
+     script runs; it's deliberately an overestimate (nav's real height is
+     smaller), because an overestimate only leaves a momentary,
+     self-correcting extra gap, while an underestimate would let a toast
+     render partly behind/under the nav. */
+  .ak-notification-host {
+    bottom: calc(var(--ak-bottom-nav-height, 56px) + 12px);
+  }
+}
+
+/* Item #32 — ReviewTable's bulk-selection action bar (Send/Re-match/Delete
+   selected/Cancel) sits inline next to the "Pending Review" heading on
+   desktop. On mobile it's pinned above the fixed bottom tab bar instead, so
+   it stays reachable without scrolling back to the top of a long list — and
+   so it never renders underneath/overlapping that bar. `position: fixed`
+   takes it out of the header's flex row automatically, so no JS branching
+   is needed for the desktop/mobile layout split, only this media query. A
+   JS inline style.bottom can't respond to this breakpoint, so the offset
+   lives here rather than in ReviewTable.tsx.
+
+   HDD-TODO #243 — the offset used to be a hand-guessed
+   `calc(56px + env(safe-area-inset-bottom))`, which produced a visible gap
+   above the nav for two independent reasons: 56px overstated the real nav
+   height (~42px in practice, and not even a fixed number — see
+   AppLayout.astro's --ak-bottom-nav-height comment), and the nav's own box
+   already includes `padding-bottom: env(safe-area-inset-bottom)`, so adding
+   it again here double-counted it. Fixed by reading the nav's own measured
+   height instead of guessing at it — see AppLayout.astro's ResizeObserver.
+   Do NOT re-add `+ env(safe-area-inset-bottom)` here: --ak-bottom-nav-height
+   is nav.offsetHeight, which already carries that inset. The `56px` fallback
+   below only covers the brief pre-JS/no-JS window before that script runs;
+   it's deliberately an overestimate (nav's real height is smaller), because
+   an overestimate only leaves a momentary, self-correcting gap, while an
+   underestimate would let this bar render partly behind/under the nav. */
+@media (max-width: 639px) {
+  .ak-bulk-actions-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--ak-bottom-nav-height, 56px);
+    z-index: 2;
+    margin: 0;
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+    padding: 10px 16px;
+  }
+}
+
+/* Table skeleton — static Astro-rendered placeholder shown for the gap
+   between page load and the client:only="preact" table island hydrating
+   (islands render nothing until JS parses/mounts them). Removed by the
+   table component itself on mount, see useRemoveSkeleton.ts. */
+@keyframes skeleton-shimmer {
+  0% { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+
+.ak-skeleton-bar {
+  background: linear-gradient(90deg, var(--color-surface) 25%, #1a1815 37%, var(--color-surface) 63%);
+  background-size: 400px 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+  border-radius: 4px;
+}
+
+/* Bonfire glow — ambient warm light pooling at the bottom of the viewport,
+   same layer as the ember canvas. A soft radial gradient plus a slow
+   opacity pulse to read as living firelight rather than a static vignette. */
+@keyframes bonfire-glow-pulse {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 1; }
+}
+
+.ak-bonfire-glow {
+  background: radial-gradient(
+    ellipse 70% 100% at 50% 100%,
+    rgba(192, 109, 20, 0.28) 0%,
+    rgba(192, 109, 20, 0.12) 35%,
+    rgba(192, 109, 20, 0.03) 65%,
+    transparent 85%
+  );
+  animation: bonfire-glow-pulse 4.5s ease-in-out infinite;
+}
+
+/* Item #8 — spark particles layered alongside the existing
+   bonfire-glow-pulse opacity pulse on ReviewTable's "new arrival" flame
+   icon (not a replacement for it). Three small dots drift up from the
+   base of the icon and fade, each on its own delay so they don't move in
+   lockstep. CSS-only, no animation library/canvas — same convention as
+   the other @keyframes in this file. */
+@keyframes spark-rise {
+  0% { transform: translateY(0) scale(1); opacity: 0; }
+  12% { opacity: 0.9; }
+  100% { transform: translateY(-13px) scale(0.35); opacity: 0; }
+}
+
+.ak-spark-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ak-spark {
+  position: absolute;
+  bottom: 1px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #e8a552;
+  box-shadow: 0 0 3px 1px rgba(232, 165, 82, 0.55);
+  opacity: 0;
+  pointer-events: none;
+  animation: spark-rise 2.4s ease-in infinite;
+}
+
+/* nth-last-of-type, not nth-of-type: the antd icon inside the wrap is
+   itself a <span>, so counting from the front puts the icon at position 1
+   and shifts every spark's left/delay rule off by one (the last spark
+   gets none at all). The three sparks are always the wrap's LAST three
+   spans, so counting from the end is stable regardless of what precedes
+   them. */
+.ak-spark-wrap .ak-spark:nth-last-of-type(3) { left: 15%; animation-delay: 0s; }
+.ak-spark-wrap .ak-spark:nth-last-of-type(2) { left: 50%; animation-delay: 0.8s; }
+.ak-spark-wrap .ak-spark:nth-last-of-type(1) { left: 78%; animation-delay: 1.6s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ak-spark { animation: none; display: none; }
+}
+
+/* Item #10 — brief highlight flash for a table row jumped-to from a toast
+   click (see jumpToRow.ts/useJumpToRow.ts). Background-only, same reason
+   box-shadow is avoided for row effects elsewhere in this file (bonfire
+   glow comment above / ReviewTable's own new-arrival glow) — box-shadow on
+   a <tr> doesn't paint reliably under antd's border-collapse table layout.
+   Applied to the <td> rather than the <tr> for the same reason. */
+@keyframes row-highlight-flash {
+  0% { background-color: rgba(192, 109, 20, 0.32); }
+  100% { background-color: transparent; }
+}
+
+tr.ak-row-highlight > td {
+  animation: row-highlight-flash 1.8s ease-out;
+}
+
+/* HDD-TODO #27 — heartbeat pulse next to SettingsPopup's Firefly
+   "Connected — {url}" banner (FireflyPane in SettingsPopup.tsx). CSS-only
+   ring pulse, same convention as bonfire-glow-pulse/spark-rise above —
+   three fixed color variants (ok/checking/error) rather than a CSS custom
+   property, since nothing else in this codebase wires inline custom
+   properties through preact's CSSProperties type yet. */
+.ak-heartbeat-dot {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  cursor: default;
+}
+
+.ak-heartbeat-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  opacity: 0.55;
+  animation: ak-heartbeat-pulse 1.8s ease-out infinite;
+}
+
+.ak-heartbeat-dot--ok, .ak-heartbeat-dot--ok::after { background: #9fd08a; }
+.ak-heartbeat-dot--checking, .ak-heartbeat-dot--checking::after { background: var(--color-muted); }
+.ak-heartbeat-dot--error, .ak-heartbeat-dot--error::after { background: var(--color-danger); }
+
+@keyframes ak-heartbeat-pulse {
+  0% { transform: scale(1); opacity: 0.55; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+
+/* HDD-TODO — clicking Edit on a message-type card (SettingsPopup's
+   MessageTypesPane) swaps the card list for TypeBuilder's inline pane
+   (#17). A hard cut read as jarring given the "one level deeper"
+   metaphor the Back chevron already implies — slide-in-from-right +
+   fade sells that motion. One-shot, same convention as estus-toast-in
+   above (not infinite, like bonfire-glow-pulse/ak-heartbeat-pulse). */
+@keyframes ak-pane-slide-in {
+  from { transform: translateX(16px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.ak-settings-pane-in {
+  animation: ak-pane-slide-in 0.22s ease-out;
+}
+
+/* Reverse of the above for the Back chevron (TypeBuilder's handleBack) —
+   without this, entering animated but leaving hard-cut straight back to
+   the card list, which read as one-directional/broken. 0.18s (vs 0.22s in)
+   and forwards fill so the pane holds at its slid-out/faded state for the
+   remaining tick before TypeBuilder actually unmounts (setTimeout in
+   handleBack matches this duration), instead of snapping back to opaque
+   for one frame first. */
+@keyframes ak-pane-slide-out {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(16px); opacity: 0; }
+}
+
+.ak-settings-pane-out {
+  animation: ak-pane-slide-out 0.18s ease-in forwards;
+}
+
+/* Review/History/Triage/Ignored all wrap their desktop <Table> in a plain
+   bordered div with overflow:hidden and zero padding of its own (see
+   ReviewTable.tsx's "Item #7" comment) — antd's own .ant-table-pagination
+   has no left/right margin, so the prev/next arrows and the page-size
+   selector sat flush against that border with no breathing room. */
+.ant-table-pagination {
+  padding: 0 16px;
+}
+
+/* HDD-TODO #230 — the fixed-right Actions column (Review/History/Triage/
+   Ignored, all via the antd-table-actions-fixed-right-nowrap skill) let
+   the scrolled-under row/header content bleed through its own button
+   labels while scrolling a wide table horizontally. Root cause: antd's
+   `.ant-table-cell-fix` (the class every `fixed: 'right'`/`'left'` cell
+   gets, both <th> and <td> — see fixed.js in antd's own source) draws its
+   background from the single `tableBg` token, which is intentionally the
+   same translucent colorBgContainer (rgba(19,17,16,0.4), see
+   antd-theme.ts's HDD-TODO #48/#180 history) used for the WHOLE table's
+   deliberate ember-canvas-bleed-through look. That token can't be
+   overridden for just this one column — antd reuses it for the table's
+   own root background too — so the fix has to target the fixed-cell
+   class itself, not the shared token. Opaque hex values match the
+   already-established "solid equivalent" convention in antd-theme.ts
+   (#131110 = colorBgContainer's own rgb triple at full alpha; #1a1815 =
+   rowHoverBg's, already reused as filterDropdownBg there). Needs
+   !important: antd's own rule has no !important of its own, but source
+   order between our stylesheet and antd's runtime-injected CSS-in-JS
+   isn't guaranteed, and .ant-table-cell-row-hover below must still win
+   over the plain rule despite lower specificity, exactly like this file's
+   ant-table-pagination override needing none of that — different
+   problem, but the same "don't rely on cascade order against antd's own
+   injected styles" reasoning. */
+.ant-table-cell-fix {
+  background: #131110 !important;
+}
+.ant-table-cell-fix.ant-table-cell-row-hover {
+  background: #1a1815 !important;
+}
+
+/* HDD-TODO #23 — drag handle for resizable table columns (Review/History/
+   Triage/Ignored, via ColumnResize.tsx's ResizableHeaderCell). A thin strip
+   at the column's right edge rather than a button with its own fg/bg pair
+   (there's no icon/label to invert for Hover the way CLAUDE.md's FAHEDPIS
+   convention means for a normal small control) — see the task report for
+   the full per-state reasoning. --color-border tints come from
+   color-mix() against the existing border token, never a new hex; the
+   Focus ring is the one state that stays fully opaque var(--color-ember),
+   per the FAHEDPI Focus rule. */
+.ak-col-resize-handle {
+  position: absolute;
+  top: 0;
+  /* Flush with the column's own right edge (not centered on the border,
+     i.e. no negative offset) — Review/History/Triage/Ignored all wrap
+     their desktop <Table> in a bordered `overflow: hidden` div (Item #7),
+     which would clip anything protruding past the rightmost (fixed-right
+     Actions) column's own box. Sits well inside that column's own
+     cellPaddingInline gutter (16-24px, user-adjustable), nowhere near its
+     button row. */
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  /* Prevents the browser's own touch-scroll/pan gesture from hijacking a
+     touch-drag on the handle before our pointermove sees it. */
+  touch-action: none;
+  background: transparent;
+  transition: background-color 120ms ease;
+  z-index: 1;
+}
+.ak-col-resize-handle:hover {
+  background: color-mix(in srgb, var(--color-border) 75%, transparent);
+}
+.ak-col-resize-handle:active {
+  background: color-mix(in srgb, var(--color-ember) 55%, transparent);
+}
+.ak-col-resize-handle:focus-visible {
+  outline: none;
+  /* Inset, not outline+offset — the header can sit inside antd's own
+     horizontally-scrollable .ant-table-container (scroll.x: 'max-content'),
+     which clips an outside-offset ring exactly like the scroll containers
+     covered in the focus-ring-clipped-in-scroll-container skill. */
+  box-shadow: inset 0 0 0 2px var(--color-ember);
+  background: color-mix(in srgb, var(--color-ember) 25%, transparent);
+}
+
+/* HDD-TODO #326 — #324 half 2 put `overflow: hidden` on the <th>/<td>
+   itself (ColumnResize.tsx's shrinkStyle/onCell), but `table-layout: auto`
+   decides a column's minimum width by walking down to whichever descendant
+   box actually OWNS the unbreakable content; an ancestor's `overflow`
+   does not retroactively shrink a descendant's own already-computed
+   intrinsic minimum — the box that needs `overflow: hidden` on ITSELF is
+   whichever one establishes its own formatting context without it. Same
+   lesson as the css-grid-minwidth-auto-overflow skill's grid tracks,
+   generalized to table columns.
+
+   Diagnosed per-column, not assumed (both header AND body considered,
+   since table-layout:auto takes the max of a column's <th> and every
+   <td> in it):
+   - Status body: the render()ed antd `<Tag>` carries its own inline
+     `min-width: 96px` (StatusPill.tsx's STATUS_PILL_TAG_STYLE, a
+     deliberate per-label-width-equalizing floor) — either as the <td>'s
+     direct child (no API-call data yet) or one level deeper inside
+     StatusPillButton. Status's header has no sorter, just a short label
+     + one filter icon — visibly narrower than the body's 96px+border
+     floor in both cases, so the body is the real pin here, not the
+     header.
+   - Amount body: render() returns a `display:flex; flex-direction:column`
+     span as the <td>'s direct child; THAT box's own auto-width (not the
+     <td>'s) is what table-layout:auto measures, because it establishes
+     its own formatting context one level below where #324 put
+     `overflow: hidden`. Amount's header also carries a sorter AND a
+     custom filter-range icon (two icons, `whiteSpace: nowrap` to keep
+     them from wrapping — see the column's own #3/#42 comment in
+     ReviewTable.tsx) sitting right at the <td>'s own pre-fix width, so
+     unlike Status, the header here is a plausible SECOND contributor,
+     not just the body — hence fixing both <th> and <td> below, not body
+     alone.
+
+   #326 follow-up (the reopened half): this rule set measurably lowered
+   each column's PREFERRED width (Status 130 -> 118.44px, Amount 153.63 ->
+   150.83px) but could never make the stored floor reachable, because
+   `table-layout: auto` + `scroll.x` means the column is laid out at its
+   max-content width with no scarcity to clip against. The floor is now
+   reached by switching a table to `table-layout: fixed` with explicit
+   widths on first resize (ColumnResize.tsx / column-resize.ts). These
+   rules stay, and change role rather than becoming redundant: under
+   `fixed` the column width is already enforced, so `min-width: 0` here is
+   what lets the pinning child (notably antd `Tag`'s own inline 96px)
+   actually shrink and ellipsize INSIDE the fixed width instead of being
+   hard-clipped mid-glyph. Their known cost is unchanged from the accepted
+   #326 trade-off — Status pills go ragged instead of equal-width — except
+   that under `fixed` every resizable column carries a stored width, so
+   that happens table-wide at the switchover rather than per dragged
+   column.
+
+   `.ak-col-resized` is added by ColumnResize.tsx to both the <th> and <td>
+   of a column, but ONLY when the user has actually resized it
+   (resizeCurrentWidth !== undefined — same gating as the existing
+   shrinkStyle) — an untouched column's cells never get this class, so
+   nothing here changes their natural content-hugged width.
+
+   Scoped to the DIRECT CHILD only (`> *`), not every descendant — a
+   wildcard descendant selector would also reach CategoryTagBadges'
+   explicitly-sized 24px badges, Tooltip/Popover trigger wrappers, and
+   icon spans nested inside these cells, none of which are the box
+   actually pinning the column and none of which need touching. One level
+   is enough: `overflow: hidden` on a box is "opaque" for table-sizing
+   purposes — the algorithm doesn't need to keep recursing into that box's
+   own children once it has its own overflow:hidden, regardless of an
+   explicit min-width even further down (the Tag's 96px, two levels deep
+   inside StatusPillButton). The one exception still needing its own rule
+   is `.ant-tag` specifically, reached with a plain descendant selector
+   rather than `>` because it is SOMETIMES the direct child itself (the
+   no-API-call-data Status branch renders a bare `<Tag>`, no wrapper) —
+   in that branch there is no absorbing ancestor box between it and the
+   <td>, so the Tag's own inline `min-width: 96px` needs its own
+   `!important` override (inline always beats a stylesheet rule
+   otherwise, same inline-style-blocks-css-pseudo-state gotcha applied to
+   min-width instead of color). Harmless when the Tag is instead nested
+   under StatusPillButton (that branch's own overflow:hidden already
+   handles it; this rule is then redundant, not conflicting.)
+
+   Amount's direct-child flex span, once allowed to shrink, clips its
+   content with no ellipsis glyph — text-overflow only ellipsizes the box
+   it is set on, not a nested flex child's overflowing text, and adding a
+   second definite-width/ellipsis layer on every possible inner span was
+   judged not worth the added surface for a hard cutoff that is already
+   the accepted outcome elsewhere (#324's own entry already records this
+   same hard-clip limit for Amount's "needs base amount" branch). Not a
+   regression either way: before this fix these columns could not shrink
+   this far at all. */
+.ak-col-resized > * {
+  min-width: 0;
+  overflow: hidden;
+}
+.ak-col-resized .ant-tag {
+  min-width: 0 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Thin list card — the Settings → Banks message-type card (SettingsPopup.tsx),
+   extracted so the split editor's part cards (SplitEditor.tsx) share one
+   definition. Values are the ones that card carried inline: "slightly
+   elevated" via a soft shadow rather than a lighter fill, since the AMOLED
+   palette wants true blacks (HDD-TODO #9). */
+.ak-list-card {
+  padding: 10px 14px;
+  border: 1px solid #2a251f;
+  border-radius: 6px;
+  background: #100e0c;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* HDD-TODO #330 — antd's AutoComplete input clips mid-glyph (text-overflow:
+   clip) when the value outgrows the field, e.g. the half-width Category in a
+   split part card at 390px. Opt-in via className so no other Select changes. */
+.ak-ellipsis-input .ant-select-input {
+  text-overflow: ellipsis;
+}
+
+/* HDD-TODO #332 — From/To account picker: the panel grows out of its field.
+   Class names come from rc-motion via Popover's motion.motionName
+   (FireflyAccountSelect.tsx). Duration/easing are antd's own tokens
+   (motionDurationMid 0.2s, motionEaseOutQuint / motionEaseInQuint, read from
+   theme.getDesignToken). clip-path reveals from the attached edge; the
+   -40px side/far insets keep the box-shadow ring and ambient layer from being
+   clipped mid-animation. The panel content fades in slightly after the reveal
+   starts. Closing runs the same keyframes in reverse. */
+@keyframes ak-expand-down-in {
+  from { clip-path: inset(0 -40px calc(100% + 40px) -40px); }
+  to   { clip-path: inset(0 -40px -40px -40px); }
+}
+@keyframes ak-expand-down-out {
+  from { clip-path: inset(0 -40px -40px -40px); }
+  to   { clip-path: inset(0 -40px calc(100% + 40px) -40px); }
+}
+@keyframes ak-expand-up-in {
+  from { clip-path: inset(calc(100% + 40px) -40px 0 -40px); }
+  to   { clip-path: inset(-40px -40px 0 -40px); }
+}
+@keyframes ak-expand-up-out {
+  from { clip-path: inset(-40px -40px 0 -40px); }
+  to   { clip-path: inset(calc(100% + 40px) -40px 0 -40px); }
+}
+@keyframes ak-expand-content-in  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ak-expand-content-out { from { opacity: 1; } to { opacity: 0; } }
+
+/* rc-motion adds -enter one frame BEFORE -enter-active (where animation-name
+   lands). Without a held collapsed state here the fully-open panel paints for
+   that frame, then collapses and re-grows — the "flashes twice" report. antd's
+   own slide/zoom CSS holds scale(0)/opacity 0 on -enter for the same reason. */
+.ak-expand-down-enter, .ak-expand-down-appear { clip-path: inset(0 -40px calc(100% + 40px) -40px); }
+.ak-expand-up-enter, .ak-expand-up-appear { clip-path: inset(calc(100% + 40px) -40px 0 -40px); }
+.ak-expand-down-enter, .ak-expand-down-appear,
+.ak-expand-up-enter, .ak-expand-up-appear {
+  animation-duration: 0.2s;
+  animation-fill-mode: both;
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  animation-play-state: paused;
+}
+.ak-expand-down-leave, .ak-expand-up-leave {
+  animation-duration: 0.2s;
+  animation-fill-mode: both;
+  animation-timing-function: cubic-bezier(0.755, 0.05, 0.855, 0.06);
+  animation-play-state: paused;
+}
+.ak-expand-down-enter.ak-expand-down-enter-active,
+.ak-expand-down-appear.ak-expand-down-appear-active { animation-name: ak-expand-down-in; animation-play-state: running; }
+.ak-expand-down-leave.ak-expand-down-leave-active { animation-name: ak-expand-down-out; animation-play-state: running; pointer-events: none; }
+.ak-expand-up-enter.ak-expand-up-enter-active,
+.ak-expand-up-appear.ak-expand-up-appear-active { animation-name: ak-expand-up-in; animation-play-state: running; }
+.ak-expand-up-leave.ak-expand-up-leave-active { animation-name: ak-expand-up-out; animation-play-state: running; pointer-events: none; }
+.ak-expand-down-enter-active .ant-popover-container > *, .ak-expand-down-appear-active .ant-popover-container > *,
+.ak-expand-up-enter-active .ant-popover-container > *, .ak-expand-up-appear-active .ant-popover-container > * {
+  animation: ak-expand-content-in 0.14s ease-out 0.06s both;
+}
+.ak-expand-down-leave-active .ant-popover-container > *, .ak-expand-up-leave-active .ant-popover-container > * {
+  animation: ak-expand-content-out 0.1s ease-in both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ak-expand-down-enter-active, .ak-expand-down-appear-active, .ak-expand-down-leave-active,
+  .ak-expand-up-enter-active, .ak-expand-up-appear-active, .ak-expand-up-leave-active,
+  .ak-expand-down-enter-active .ant-popover-container > *, .ak-expand-up-enter-active .ant-popover-container > *,
+  .ak-expand-down-leave-active .ant-popover-container > *, .ak-expand-up-leave-active .ant-popover-container > * {
+    animation-duration: 0.01ms; animation-delay: 0s;
+  }
+}
+
+/* HDD-TODO #333 — every antd field takes the From/To trigger's idle surface.
+   antd 6 reads the idle background of Input/TextArea/AutoComplete input,
+   DatePicker/TimePicker and InputNumber from the GLOBAL colorBgContainer var
+   (shared with Table/Card/Button, so the token itself must stay translucent).
+   Re-pointing that one var on the field elements themselves darkens only
+   fields — including their error/warning variants, which read the same var.
+   Value mirrors FIELD_BG in antd-theme.ts (field-tokens.test.ts checks it).
+   Select takes selectorBg from the component token instead. */
+.ant-input-outlined,
+.ant-picker-outlined,
+.ant-input-number-outlined {
+  --ant-color-bg-container: #0a0908;
+}
+
+/* HDD-TODO #333 — Select/AutoComplete hover background. antd 6.5.0's Select has
+   no hover-bg token (hover reads --ant-select-selector-bg, same as idle; only
+   Input/DatePicker/InputNumber expose hoverBg), so this is one scoped rule.
+   Value mirrors FIELD_BG_HOVER in antd-theme.ts (field-tokens.test.ts checks
+   it). Disabled and open selects keep their own background. */
+.ant-select.ant-select-outlined:not(.ant-select-disabled):not(.ant-select-open):hover {
+  background-color: #0f0d0b;
+}
+
+/* HDD-TODO #333 — native (non-antd) inputs/textareas take the same placeholder
+   colour as antd fields (antd gets it from the colorTextPlaceholder token). */
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-placeholder);
+  opacity: 1;
+}
+/* A disabled field's placeholder must not read brighter than its disabled
+   text: pin it to colorTextDisabled (#5a5550, antd-theme.ts). */
+input:disabled::placeholder,
+textarea:disabled::placeholder,
+.ant-select-disabled .ant-select-placeholder,
+.ant-picker-disabled input::placeholder {
+  color: #5a5550;
+}

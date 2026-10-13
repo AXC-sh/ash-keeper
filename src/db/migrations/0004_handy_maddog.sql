@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `preferred_currency` text DEFAULT 'JOD' NOT NULL;
