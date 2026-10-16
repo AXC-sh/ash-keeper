@@ -1,64 +1,67 @@
 @import "tailwindcss";
 @import "./fonts.css";
 
-/* HDD-TODO #57 — enables the browser's native View Transitions API for
-   same-origin navigations across Astro pages (Review/History/Triage/etc). */
+/* HDD-TODO #57 / #79 / #340 — page-to-page transitions (native cross-document
+   View Transitions, no Astro ClientRouter). The header is captured as its own
+   group `ak-nav` and the page content (<main>) as `ak-content`; the root
+   group (canvas + body background) swaps instantly. Only the content group
+   animates, so the navbar stays perfectly still.
+
+   Why the UA default crossfade is never used (#79 "navigation flashes
+   white"): it blends old and new with `mix-blend-mode: plus-lighter`, which
+   ADDS RGB values while both overlap, and on light-on-black text that sums
+   past white (measured: ~250/255 mean brightness for ~200 ms). Overriding the
+   blend alone did not remove it, and snapshots of different heights (tables
+   with different row counts) exposed the white canvas behind them. So:
+   - root keeps `animation: none` (re-enabling its crossfade is what flashed);
+   - every named group uses `mix-blend-mode: normal`;
+   - the content fade is sequential, not overlapping: old fades out over 75 ms,
+     then new fades in over 75 ms (delay 75 ms, `both` fill keeps it hidden
+     until then), so the two snapshots are never visible together and there is
+     nothing to sum;
+   - the group, pair and ::view-transition itself are filled with --color-bg
+     so any gap between snapshots is black, never the white canvas. */
 @view-transition {
   navigation: auto;
 }
+header { view-transition-name: ak-nav; }
+main { view-transition-name: ak-content; }
 
-/* HDD-TODO #79 — "navigating between tabs flashes white." This is a plain
-   cross-document view-transition setup (no Astro ClientRouter/
-   <ViewTransitions> — just the native @view-transition rule above), so the
-   browser's own UA stylesheet supplies the default crossfade animation
-   between ::view-transition-old(root) and ::view-transition-new(root),
-   including `mix-blend-mode: plus-lighter` on both layers while they
-   overlap. plus-lighter ADDS each layer's RGB values (clamped at 255)
-   rather than compositing normally — on this AMOLED palette (light body
-   text, ember-orange accents, antd table text on both the outgoing and
-   incoming page) that sums past white for the ~0.25s the two snapshots
-   overlap, especially across a full table swap.
-   First attempt overrode `mix-blend-mode: normal` on both
-   pseudo-elements instead of disabling the crossfade outright, on the
-   theory that a normal dissolve wouldn't sum brightness. `ashkeeper-qa`
-   verified via getComputedStyle that the override *was* applying during
-   real transitions — and the flash still happened on every navigation
-   (owner-supplied screen recording, frame-by-frame brightness
-   analysis: 3 spikes to ~250/255 mean brightness, each decaying smoothly
-   over ~200ms, exactly matching the crossfade's own duration and easing —
-   a real compositing artifact, not a one-frame TTFB/FOUC gap). Whatever
-   the exact remaining mechanism (mix-blend-mode alone clearly wasn't
-   sufficient to prevent every visible artifact of the two overlapping,
-   independently-animating snapshots), the robust fix is to remove the
-   overlap entirely rather than keep patching the blend math: disabling
-   the animation makes old/new an instant swap with no simultaneous
-   crossfade window, so there's nothing left to blend or sum. Kept
-   alongside (not replacing) the mix-blend-mode override as defense in
-   depth in case some browser path still animates a crossfade despite
-   `animation: none` (e.g. reduced-motion user overrides). */
+::view-transition,
+::view-transition-group(root),
+::view-transition-image-pair(root),
+::view-transition-group(ak-content),
+::view-transition-image-pair(ak-content) {
+  background-color: var(--color-bg);
+}
+
+::view-transition-group(root),
 ::view-transition-old(root),
-::view-transition-new(root) {
+::view-transition-new(root),
+::view-transition-group(ak-nav),
+::view-transition-old(ak-nav),
+::view-transition-new(ak-nav),
+::view-transition-group(ak-content) {
   mix-blend-mode: normal;
   animation: none;
 }
 
-/* HDD-TODO #79 follow-up — owner still saw the white flash on every
-   navigation after the mix-blend-mode fix above, and ashkeeper-qa
-   confirmed via getComputedStyle at actual transition time that
-   mix-blend-mode: normal *is* applied on every tab pair/viewport tested
-   (verification pass) — so the blend-sum theory wasn't the
-   whole story. Second, likely cause: Review/History/Triage/Ignored have
-   different row counts, so the old and new page snapshots are usually
-   different heights. The transition container's own background isn't
-   set by the UA stylesheet, so wherever one snapshot is shorter than the
-   other, the gap shows through to whatever's beneath — the browser's
-   default canvas paint, which is white, not this app's black. Pin the
-   container's background to the app's own bg color so any exposed gap is
-   black instead of white, independent of the blend-mode math above. */
-::view-transition,
-::view-transition-group(root),
-::view-transition-image-pair(root) {
-  background-color: var(--color-bg);
+::view-transition-old(ak-content),
+::view-transition-new(ak-content) {
+  mix-blend-mode: normal;
+  animation-duration: 75ms;
+  animation-timing-function: ease-in-out;
+  animation-fill-mode: both;
+}
+::view-transition-old(ak-content) { animation-name: ak-vt-out; }
+::view-transition-new(ak-content) { animation-name: ak-vt-in; animation-delay: 75ms; }
+
+@keyframes ak-vt-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes ak-vt-in { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(ak-content),
+  ::view-transition-new(ak-content) { animation: none; }
 }
 
 /* Kawkab Mono (HDD-TODO #16) — the one selectable font not served from
@@ -1092,4 +1095,41 @@ textarea:disabled::placeholder,
 .ant-select-disabled .ant-select-placeholder,
 .ant-picker-disabled input::placeholder {
   color: #5a5550;
+}
+
+/* History: pin banner + heading row under the fixed navbar (desktop/tablet
+   only). The vars are measured and published by HistoryTable (ResizeObserver),
+   never hardcoded: the banner comes and goes, the nav height follows the
+   font-size slider. Opaque --color-bg so rows scrolling underneath don't show. */
+@media (min-width: 640px) {
+  .ak-sticky-banner {
+    position: sticky;
+    top: var(--ak-sticky-nav-h, 60px);
+    z-index: 4;
+    background: var(--color-bg);
+  }
+  .ak-sticky-heading {
+    position: sticky;
+    top: calc(var(--ak-sticky-nav-h, 60px) + var(--ak-sticky-banner-h, 0px));
+    z-index: 4;
+    background: var(--color-bg);
+  }
+}
+
+/* History sticky header: headerBg is translucent (rgba(19,17,16,0.4), see
+   antd-theme.ts), so row text showed through once stuck. Same fill layered over
+   an opaque base: looks the same, hides what scrolls underneath. */
+.ant-table-sticky-holder .ant-table-thead > tr > th {
+  background: linear-gradient(rgba(19, 17, 16, 0.4), rgba(19, 17, 16, 0.4)), var(--color-bg) !important;
+}
+.ant-table-sticky-holder .ant-table-thead > tr > th.ant-table-column-sort {
+  background: linear-gradient(rgba(79, 78, 77, 0.47), rgba(79, 78, 77, 0.47)), var(--color-bg) !important;
+}
+
+/* The wrapper's top border scrolls away; the sticky header carries it instead
+   (wrapper's own border-top is off in HistoryTable), so the stuck header keeps
+   the table's top edge and rounded corners. */
+.ant-table-sticky-holder {
+  border-top: 1px solid var(--color-border);
+  border-radius: 4px 4px 0 0;
 }

@@ -84,11 +84,9 @@ export const POST: APIRoute = async ({ params, request }) => {
     fields.tags = value && value.length > 0 ? JSON.stringify(value) : null;
   }
 
-  // Auto-tag rules — same ownership transfer as edit.ts. Applies here too even
-  // though an already-posted row can no longer be seeded (applyAutoTagRules
-  // refuses any row with a fireflyTransactionId): a row seeded pre-post and
-  // approved afterwards still carries its timestamps, and editing the value
-  // by hand must clear them.
+  // Auto-tag rules — same ownership transfer as edit.ts. A posted row
+  // carries timestamps from pre-post seeding or from HDD-TODO #339's
+  // apply-posted route, and editing the value by hand must clear them.
   // HDD-TODO #330 — same shape check as edit.ts, but journalIds are kept:
   // the client round-trips the ids it received, and editPostedMessage maps
   // them onto the PUT (a part without one becomes a new journal).

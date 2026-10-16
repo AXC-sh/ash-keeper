@@ -15,7 +15,8 @@ import { useSSE, type SSEEvent } from './useSSE.js';
 import { BonfireIcon } from './BonfireIcon.jsx';
 import { formatFriendlyDateTime, formatFullDateTime } from '../lib/format-date.js';
 import { normalizeExtractedCurrency } from '../lib/firefly.js';
-import { buildAmoledTheme, onRowElevation, TABLE_PAGE_SIZE } from './antd-theme.js';
+import { buildAmoledTheme, onRowElevation } from './antd-theme.js';
+import { useTablePageSize, PAGE_SIZE_OPTIONS } from './useTablePageSize.js';
 import { useRowSpacingPx } from './useRowSpacing.js';
 import { useFontSizePx } from './useFontSize.js';
 import { useBalanceObfuscation } from './useBalanceObfuscation.js';
@@ -387,6 +388,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // stops rendering regardless of whether the id lingers in this set.
   const [newlyArrivedIds, setNewlyArrivedIds] = useState<Set<number>>(new Set());
   const isMobile = useIsMobile();
+  const [tablePageSize, setTablePageSize] = useTablePageSize();
   const closeEditDrawer = useCallback(() => { setEditTarget(null); setEditDraft(null); setEditFocusField(null); }, []);
   const swipeScopeClass = useSwipeToClose(isMobile && editTarget !== null, closeEditDrawer); // HDD-TODO #50
   const accountTypeLookup = useFireflyAccountLookup();
@@ -1872,7 +1874,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             columns={desktopColumns}
             components={{ header: { cell: ResizableHeaderCell } }}
             dataSource={pending}
-            pagination={{ defaultPageSize: TABLE_PAGE_SIZE }}
+            pagination={{ pageSize: tablePageSize, pageSizeOptions: PAGE_SIZE_OPTIONS, onChange: (_page: number, size: number) => setTablePageSize(size) }}
             onRow={rowPropsWithGlow}
             rowClassName={(msg: Message) => (highlightedId === msg.id ? 'ak-row-highlight' : '')}
             rowSelection={rowSelection}

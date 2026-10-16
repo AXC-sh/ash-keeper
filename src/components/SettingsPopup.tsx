@@ -1599,7 +1599,8 @@ const AUTO_TAG_FIELD_GRID_MOBILE = 'minmax(0, 1fr)';
 
 // Card base style: saved and edit-in-place rules render in the same
 // glass-panel Idle look as the mobile review card (MobileCardList.tsx's row
-// root, card-spec-sheet.html §01 Idle, served at /fahedpis) — an owner request:
+// root, card-spec-sheet §01 Idle; the spec sheet now lives in the separate
+// private UI-research project) — an owner request:
 // port Idle only, no Error/Disabled/Selected/hover states (this
 // card has no post_failed equivalent and no checkbox). Tokens from
 // global.css:224-226, same ones MobileCardList reads; the three-layer

@@ -13,6 +13,7 @@ let actions: typeof import('../../../lib/actions.js');
 let indexRoute: typeof import('./index.js');
 let idRoute: typeof import('./[id].js');
 let applyRoute: typeof import('./apply.js');
+let applyPostedRoute: typeof import('./apply-posted.js');
 let typeRoute: typeof import('../message-types/[id].js');
 let scratchDir: string;
 
@@ -32,6 +33,7 @@ beforeAll(async () => {
   indexRoute = await import('./index.js');
   idRoute = await import('./[id].js');
   applyRoute = await import('./apply.js');
+  applyPostedRoute = await import('./apply-posted.js');
   typeRoute = await import('../message-types/[id].js');
 });
 
@@ -394,5 +396,33 @@ describe('message-type deletion cascades', () => {
     const { db } = dbModule;
     expect(() => actions.deleteBank('cliq', { db })).not.toThrow();
     expect(db.select().from(schema.banks).all().map((b) => b.slug)).toEqual(['example-bank']);
+  });
+});
+
+// HDD-TODO #339 — boundary checks only; behaviour is in auto-tag-posted.test.ts.
+describe('POST /api/auto-tag-rules/apply-posted', () => {
+  const applyPosted = (body: unknown) => applyPostedRoute.POST({
+    request: jsonRequest('http://localhost/api/auto-tag-rules/apply-posted', 'POST', body),
+  } as any);
+  const range = (n: number) => Array.from({ length: n }, (_, i) => 900000 + i);
+
+  it('rejects malformed bodies with a plain-text 400', async () => {
+    for (const body of [{ ids: [], dryRun: true }, { ids: [1, 0], dryRun: true }, { ids: [1.5], dryRun: true }, { ids: [1] }]) {
+      expect((await applyPosted(body)).status).toBe(400);
+    }
+  });
+
+  it('rejects 51 distinct ids', async () => {
+    const res = await applyPosted({ ids: range(51), dryRun: true });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe('at most 50 ids per request');
+  });
+
+  it('accepts 50 ids, and counts the cap after de-duplication', async () => {
+    const res = await applyPosted({ ids: [...range(50), ...range(50)], dryRun: true });
+    expect(res.status).toBe(200);
+    const { results } = await res.json();
+    expect(results).toHaveLength(50);
+    expect(results[0]).toEqual({ id: 900000, outcome: 'not_found', category: null, tags: [], accountChanges: [] });
   });
 });

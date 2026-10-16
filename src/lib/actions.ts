@@ -14,7 +14,7 @@ import {
 } from './firefly.js';
 import { broadcastMessage } from './sse.js';
 import { getBaseCurrency, loadCurrencyOverrides } from './fx.js';
-import { applyAutoTagRules } from './auto-tag.js';
+import { applyAutoTagRules, buildAutoTagContext } from './auto-tag.js';
 import { resolveMessageAccounts, toResolutionRow } from './resolve-accounts.js';
 import { parseStoredSplits, splitAmounts, withResponseJournalIds, readResponseJournals, assignJournalIds, SplitError, type SplitPart } from './splits.js';
 
@@ -36,7 +36,8 @@ export class MessageNotReviewableError extends Error {
 
 // HDD-TODO #157 — guards editPostedMessage/deletePostedMessage, which only
 // operate on a row that already has a live Firefly transaction ('approved'
-// or 'edit_failed'). Deliberately a distinct class from
+// or 'edit_failed'; editPostedMessage also takes a posted 'auto_approved'
+// row, HDD-TODO #339). Deliberately a distinct class from
 // MessageNotReviewableError: "reviewable" is about the pending_review/
 // post_failed pre-post lifecycle, a different concept from "already posted
 // and can be corrected/removed."
@@ -626,7 +627,11 @@ export interface EditPostedResult {
 }
 
 // HDD-TODO #157 — corrects an already-posted ('approved' or 'edit_failed')
-// transaction: the fields are saved locally first, unconditionally, then
+// transaction. HDD-TODO #339 (owner Decision 9) adds 'auto_approved' rows
+// that carry a fireflyTransactionId; a successful re-push turns them into
+// 'approved' like any other, erasing the "nobody reviewed this" marker —
+// accepted by the owner. A pre-post auto_approved row is still refused.
+// Flow: the fields are saved locally first, unconditionally, then
 // re-pushed to the existing Firefly transaction via PUT. If the push fails
 // for any reason (Firefly unreachable, not configured, or the row now needs
 // a base-amount override it doesn't have), the local save still stands —
@@ -643,7 +648,8 @@ export async function editPostedMessage(
   const { db } = deps;
   const msg = db.select().from(messages).where(eq(messages.id, id)).get();
   if (!msg) throw new MessageNotFoundError(id);
-  if (msg.status !== 'approved' && msg.status !== 'edit_failed') {
+  const postedAutoApproved = msg.status === 'auto_approved' && msg.fireflyTransactionId !== null;
+  if (msg.status !== 'approved' && msg.status !== 'edit_failed' && !postedAutoApproved) {
     throw new MessageNotPostedError(msg.status);
   }
   if (!msg.fireflyTransactionId) {
@@ -718,6 +724,129 @@ export async function editPostedMessage(
     .run();
   broadcastMessage({ type: 'message:update', id, status: 'edit_failed' });
   return { status: 'edit_failed' };
+}
+
+export type ApplyPostedOutcome =
+  | 'will_change' | 'applied' | 'failed' | 'no_match' | 'already_set' | 'split' | 'not_posted' | 'not_found';
+
+export interface ApplyPostedResult {
+  id: number;
+  outcome: ApplyPostedOutcome;
+  // What will be / was written; null / [] for a field not being written.
+  category: string | null;
+  tags: string[];
+  // Decision 10 — From/To the re-push would move; [] when unchanged and for
+  // outcomes that don't re-push.
+  accountChanges: AccountChange[];
+  error?: string;
+}
+
+export interface AccountChange {
+  side: 'from' | 'to';
+  before: string | null;
+  after: string | null;
+}
+
+// The source/destination names a Firefly payload sends (an omitted key is
+// null). null when there is no readable payload.
+function payloadAccounts(payload: unknown): { from: string | null; to: string | null } | null {
+  const tx = (payload as { transactions?: Record<string, unknown>[] } | null)?.transactions?.[0];
+  if (!tx) return null;
+  const name = (v: unknown) => (typeof v === 'string' ? v : null);
+  return { from: name(tx.source_name), to: name(tx.destination_name) };
+}
+
+// HDD-TODO #339 Decision 10 — what a re-push would change on From/To.
+// `after` comes from buildFireflyPayloadForMessage, the builder the PUT
+// itself uses (it throws if Firefly is unconfigured — the PUT would fail
+// the same way). `before` is the stored firefly_request_payload: the last
+// request actually sent. On an edit_failed row that can be a PUT Firefly
+// rejected, so it may differ from what Firefly holds. No readable payload:
+// both sides reported with before = null.
+function accountChangesForRePush(msg: MessageRow, db: AppDb): AccountChange[] {
+  const after = payloadAccounts(buildFireflyPayloadForMessage(msg, db).payload)!;
+  let before: ReturnType<typeof payloadAccounts> = null;
+  try {
+    before = payloadAccounts(JSON.parse(msg.fireflyRequestPayload ?? 'null'));
+  } catch { /* unreadable → treated as missing */ }
+  if (!before) {
+    return [{ side: 'from', before: null, after: after.from }, { side: 'to', before: null, after: after.to }];
+  }
+  return (['from', 'to'] as const)
+    .filter((side) => before[side] !== after[side])
+    .map((side) => ({ side, before: before[side], after: after[side] }));
+}
+
+// HDD-TODO #339 — applies auto-tag rules to already-posted History rows and
+// re-pushes each changed row to its Firefly transaction. Matching and
+// never-clobber come from applyAutoTagRules (posted mode, which never
+// writes); the write goes through editPostedMessage, so the value, its
+// provenance timestamp, the re-push, edit_failed handling, the #331
+// explicit-clear PUT and the SSE broadcast are exactly a manual Resync's.
+// One local UPDATE, then the PUT — same order as every edit-posted save.
+// Every id is re-evaluated here; a client's earlier dry-run is not trusted.
+export async function applyAutoTagRulesToPosted(
+  ids: number[],
+  dryRun: boolean,
+  deps: { db: AppDb } = { db: defaultDb },
+): Promise<ApplyPostedResult[]> {
+  const { db } = deps;
+  const ctx = buildAutoTagContext(db);
+  const results: ApplyPostedResult[] = [];
+  // ponytail: sequential, one Firefly GET+PUT per row inside one HTTP
+  // request. The route caps a request at 50 ids and the client chunks;
+  // upgrade path is a background job emitting SSE progress events.
+  for (const id of ids) {
+    const msg = db.select().from(messages).where(eq(messages.id, id)).get();
+    const none = { id, category: null, tags: [] as string[], accountChanges: [] as AccountChange[] };
+    if (!msg) { results.push({ ...none, outcome: 'not_found' }); continue; }
+    if (!msg.fireflyTransactionId || msg.status === 'deleted') { results.push({ ...none, outcome: 'not_posted' }); continue; }
+    // Message-level category/tags don't post on a split row (#330). Same
+    // parse as the payload builder: a malformed stored value (anything but
+    // NULL that isn't a valid split, '' included) throws SplitError there
+    // and would fail the re-push, so it is reported as failed here too.
+    let parts: SplitPart[] | null;
+    try {
+      parts = parseStoredSplits(msg.splits);
+    } catch (err) {
+      if (!(err instanceof SplitError)) throw err;
+      results.push({ ...none, outcome: 'failed', error: err.message });
+      continue;
+    }
+    if (parts) { results.push({ ...none, outcome: 'split' }); continue; }
+
+    const match = applyAutoTagRules(id, { db }, { ctx, posted: true });
+    if (!match.matched) { results.push({ ...none, outcome: 'no_match' }); continue; }
+    if (match.skippedAlreadySet) { results.push({ ...none, outcome: 'already_set' }); continue; }
+    // Computed before the write; category/tags don't affect accounts.
+    let accountChanges: AccountChange[];
+    try {
+      accountChanges = accountChangesForRePush(msg, db);
+    } catch (err) {
+      results.push({ ...none, outcome: 'failed', error: err instanceof Error ? err.message : String(err) });
+      continue;
+    }
+    const values = { id, category: match.category, tags: match.tags, accountChanges };
+
+    if (dryRun) { results.push({ ...values, outcome: 'will_change' }); continue; }
+
+    try {
+      const now = Date.now();
+      const { status } = await editPostedMessage(id, {
+        ...(match.categorySet ? { category: match.category, categoryAutoTaggedAt: now } : {}),
+        ...(match.tagsSet ? { tags: JSON.stringify(match.tags), tagsAutoTaggedAt: now } : {}),
+      }, { db });
+      if (status === 'approved') {
+        results.push({ ...values, outcome: 'applied' });
+      } else {
+        const row = db.select({ error: messages.fireflyPostError }).from(messages).where(eq(messages.id, id)).get();
+        results.push({ ...values, outcome: 'failed', error: row?.error ?? 'Firefly edit failed' });
+      }
+    } catch (err) {
+      results.push({ ...values, outcome: 'failed', error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return results;
 }
 
 // HDD-TODO #157 — deletes an already-posted ('approved' or 'edit_failed')

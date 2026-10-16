@@ -149,6 +149,11 @@ export function matchAutoTagRules(criteria: AutoTagCriteria, rules: AutoTagRuleR
 // match) or not heading for a post at all.
 const SEEDABLE_STATUSES: readonly string[] = ['pending_review', 'auto_approved', 'post_failed'];
 
+// HDD-TODO #339 — the `posted` opt-in's guard: rows with a live Firefly
+// transaction. 'deleted' keeps its transaction id but has nothing left to
+// write to.
+const POSTED_STATUSES: readonly string[] = ['approved', 'auto_approved', 'edit_failed'];
+
 // Batch pre-load for callers that run applyAutoTagRules over many messages
 // (bulk-import commit, retro-apply). Without it each message costs four
 // queries; with it, three queries total. Mirrors the pre-loaded rules/types
@@ -183,10 +188,14 @@ export interface AutoTagApplyResult {
   tagsSet: boolean;
   // A rule matched but every field it wanted to fill was already occupied.
   skippedAlreadySet: boolean;
+  // The values written (or that would be): null / [] for a field not written.
+  category: string | null;
+  tags: string[];
 }
 
 const NO_MATCH: AutoTagApplyResult = {
   matched: false, matchedRuleIds: [], categorySet: false, tagsSet: false, skippedAlreadySet: false,
+  category: null, tags: [],
 };
 
 // Seeds messages.category/messages.tags for one message from the auto-tag
@@ -219,6 +228,12 @@ const NO_MATCH: AutoTagApplyResult = {
 // BEFORE any autoPostMessage (or an auto-approved transaction posts to
 // Firefly with no category, fixable only by an edit-posted round trip).
 //
+// HDD-TODO #339 — `posted: true` swaps the status guard for POSTED_STATUSES
+// and NEVER writes, whatever dryRun says: a local write without a Firefly
+// re-push would leave the row out of sync with its transaction. The caller
+// (applyAutoTagRulesToPosted, actions.ts) writes the returned values through
+// editPostedMessage instead, which saves and re-pushes in one path.
+//
 // NOT hooked, deliberately: editMessage and editPostedMessage. Neither
 // changes typeId, and editMessage is the very place a human sets
 // category/tags by hand — seeding in the same call is a no-op at best and
@@ -228,10 +243,10 @@ const NO_MATCH: AutoTagApplyResult = {
 export function applyAutoTagRules(
   messageId: number,
   deps: { db: AppDb } = { db: defaultDb },
-  opts: { ctx?: AutoTagContext; dryRun?: boolean } = {},
+  opts: { ctx?: AutoTagContext; dryRun?: boolean; posted?: boolean } = {},
 ): AutoTagApplyResult {
   const { db } = deps;
-  const { ctx, dryRun = false } = opts;
+  const { ctx, dryRun = false, posted = false } = opts;
 
   const msg = db.select().from(messages).where(eq(messages.id, messageId)).get();
   if (!msg || !msg.typeId) return NO_MATCH;
@@ -240,7 +255,11 @@ export function applyAutoTagRules(
   // redundant with the status list: at ingest an auto-approve row is
   // INSERTed as 'auto_approved' and posts afterwards, so status alone
   // cannot tell "about to post" from "already posted".
-  if (!SEEDABLE_STATUSES.includes(msg.status) || msg.fireflyTransactionId !== null) return NO_MATCH;
+  if (posted) {
+    if (!POSTED_STATUSES.includes(msg.status) || msg.fireflyTransactionId === null) return NO_MATCH;
+  } else if (!SEEDABLE_STATUSES.includes(msg.status) || msg.fireflyTransactionId !== null) {
+    return NO_MATCH;
+  }
 
   const rules = ctx?.rules ?? db.select().from(autoTagRules).all();
   if (rules.length === 0) return NO_MATCH;
@@ -283,10 +302,13 @@ export function applyAutoTagRules(
   const writeTags = match.tags.length > 0 && tagsEmpty;
 
   if (!writeCategory && !writeTags) {
-    return { matched: true, matchedRuleIds: match.matchedRuleIds, categorySet: false, tagsSet: false, skippedAlreadySet: true };
+    return {
+      matched: true, matchedRuleIds: match.matchedRuleIds, categorySet: false, tagsSet: false, skippedAlreadySet: true,
+      category: null, tags: [],
+    };
   }
 
-  if (!dryRun) {
+  if (!dryRun && !posted) {
     const now = Date.now();
     db.update(messages)
       .set({
@@ -307,5 +329,7 @@ export function applyAutoTagRules(
     categorySet: writeCategory,
     tagsSet: writeTags,
     skippedAlreadySet: false,
+    category: writeCategory ? match.category : null,
+    tags: writeTags ? match.tags : [],
   };
 }

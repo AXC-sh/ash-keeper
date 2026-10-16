@@ -46,7 +46,7 @@ const currencyOverrides = loadCurrencyOverrides(db);
 ---
 
 <AppLayout title="History" activeTab="history">
-  <ReviewEmptyBanner initialPendingReviewCount={pendingReviewCount} client:load />
+  <ReviewEmptyBanner initialPendingReviewCount={pendingReviewCount} sticky client:load />
   <TableSkeleton heading="History" count={history.length} chips={6} />
   <HistoryTable initialMessages={history} fireflyUrl={fireflyUrl} currencyOverrides={currencyOverrides} client:only="preact" />
 </AppLayout>

@@ -1377,6 +1377,24 @@ describe('editPostedMessage', () => {
     await expect(editPostedMessage(id, { extractedAmount: '50.000' }, { db })).rejects.toThrow(MessageNotPostedError);
   });
 
+  // HDD-TODO #339 (owner Decision 9) — a posted auto_approved row is
+  // editable and becomes approved; a pre-post one is still refused.
+  it('accepts a posted auto_approved row (becomes approved) and still refuses a pre-post one', async () => {
+    put.mockResolvedValue({ ok: true, text: async () => JSON.stringify({ data: { id: 'ff-original-1' } }) } as Response);
+    const typeRow = db.select().from(messageTypes).get()!;
+    const posted = insertApprovedMessage(db, typeRow.id);
+    db.update(messages).set({ status: 'auto_approved' }).where(eq(messages.id, posted)).run();
+    const prePost = insertPendingMessage(db, typeRow.id);
+    db.update(messages).set({ status: 'auto_approved' }).where(eq(messages.id, prePost)).run();
+
+    expect((await editPostedMessage(posted, { customNote: 'n' }, { db })).status).toBe('approved');
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(db.select().from(messages).where(eq(messages.id, posted)).get()!.status).toBe('approved');
+
+    await expect(editPostedMessage(prePost, { customNote: 'n' }, { db })).rejects.toThrow(MessageNotPostedError);
+    expect(db.select().from(messages).where(eq(messages.id, prePost)).get()!.customNote).toBeNull();
+  });
+
   it('saves the edit locally and re-pushes via PUT to the existing transaction, staying approved on success', async () => {
     const mockFetch = put;
     mockFetch.mockResolvedValue({

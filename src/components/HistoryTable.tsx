@@ -1,11 +1,11 @@
-import { useState, useCallback, useMemo, useEffect } from 'preact/hooks';
-import { ConfigProvider, Table, Tag, Empty, Tooltip, Button, Modal, Drawer, Input, DatePicker, TimePicker, Dropdown, AutoComplete, Select } from 'antd';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'preact/hooks';
+import { ConfigProvider, Table, Tag, Empty, Tooltip, Button, Modal, Drawer, Input, DatePicker, TimePicker, Dropdown, AutoComplete, Select, Checkbox } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import {
   ReloadOutlined, PlusOutlined, EditOutlined, DeleteOutlined,
   LoadingOutlined, MoreOutlined, BugOutlined,
-  RollbackOutlined, ThunderboltOutlined,
+  RollbackOutlined, ThunderboltOutlined, TagsOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { FilterDropdownProps } from 'antd/es/table/interface';
@@ -14,7 +14,8 @@ import { useSSE, type SSEEvent } from './useSSE.js';
 import { BonfireIcon } from './BonfireIcon.jsx';
 import { StatusCountBadge } from './StatusCountBadge.jsx';
 import { formatFriendlyDateTime, formatFullDateTime } from '../lib/format-date.js';
-import { buildAmoledTheme, onRowElevation, TABLE_PAGE_SIZE } from './antd-theme.js';
+import { buildAmoledTheme, onRowElevation } from './antd-theme.js';
+import { useTablePageSize, PAGE_SIZE_OPTIONS } from './useTablePageSize.js';
 import { useRowSpacingPx } from './useRowSpacing.js';
 import { useFontSizePx } from './useFontSize.js';
 import { useBalanceObfuscation } from './useBalanceObfuscation.js';
@@ -48,6 +49,8 @@ import {
   AmountRangeFilterDropdown, amountOnFilter,
   DateRangeFilterDropdown, dateRangeFilterIcon, dateRangeOnFilter,
 } from './TableFilters.jsx';
+import { AutoTagDialog } from './AutoTagDialog.jsx';
+import { computeSelectionState, toggleSelectAll as computeToggleSelectAll } from '../lib/selection.js';
 import { useMobileFilterChips, type MobileFilterDef } from './MobileFilterChips.jsx';
 
 // HDD-TODO #203 — mobile filter chips, one per filterable column. Order
@@ -330,7 +333,37 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
   const [categoryFocusValue, setCategoryFocusValue] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [sendingBackId, setSendingBackId] = useState<number | null>(null);
+  // HDD-TODO #339 — desktop-only row selection + the Auto Tag popup's targets.
+  const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
+  // The table's active column filters (antd onChange), keyed by column key. The
+  // filtered id list is DERIVED from this + live `rows` each render, never
+  // snapshotted, so SSE row changes are reflected.
+  const [activeFilters, setActiveFilters] = useState<Record<string, unknown[] | null>>({});
+  const [autoTagTargets, setAutoTagTargets] = useState<Message[] | null>(null);
   const isMobile = useIsMobile();
+  const [tablePageSize, setTablePageSize] = useTablePageSize();
+  // Pinned stack above the table header: navbar + banner + heading row. Measured,
+  // not hardcoded (banner appears/disappears, nav height follows the font-size slider).
+  const headingRef = useRef<HTMLDivElement>(null);
+  const [stickyOffset, setStickyOffset] = useState(0);
+  useEffect(() => {
+    const nav = document.querySelector('header');
+    const banner = document.getElementById('ak-sticky-banner');
+    const heading = headingRef.current;
+    if (!nav || !heading) return;
+    const root = document.documentElement.style;
+    const measure = () => {
+      const navH = nav.getBoundingClientRect().height;
+      const bannerH = banner?.getBoundingClientRect().height ?? 0;
+      root.setProperty('--ak-sticky-nav-h', `${navH}px`);
+      root.setProperty('--ak-sticky-banner-h', `${bannerH}px`);
+      setStickyOffset(navH + bannerH + heading.getBoundingClientRect().height);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    [nav, banner, heading].forEach((el) => el && ro.observe(el));
+    return () => ro.disconnect();
+  }, []);
   const closeEditDrawer = useCallback(() => { setEditTarget(null); setEditDraft(null); setEditFocusField(null); }, []);
   const swipeScopeClass = useSwipeToClose(isMobile && editTarget !== null, closeEditDrawer);
   const accountTypeLookup = useFireflyAccountLookup();
@@ -786,12 +819,12 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         );
       },
     },
-    // HDD-TODO #157 — edit/delete an already-posted transaction. Backend
-    // guard (editPostedMessage/deletePostedMessage) only accepts 'approved'
-    // or 'edit_failed' — auto_approved rows have a live Firefly transaction
-    // too but aren't wired into that guard (out of this ticket's stated
-    // scope), so actions stay hidden for them rather than offering a button
-    // that would 409. 'deleted' rows have nothing left to edit/delete.
+    // HDD-TODO #157 — edit/delete an already-posted transaction. The guard
+    // (canEditPosted below) only offers Edit/Delete on 'approved' or
+    // 'edit_failed'. auto_approved rows have a live Firefly transaction and the
+    // backend now accepts them too; they stay hidden here by the owner's
+    // default (a UI choice, not a backend refusal). 'deleted' rows have
+    // nothing left to edit/delete.
     {
       title: 'Actions',
       key: 'actions',
@@ -802,7 +835,11 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
       // see the flex wrapper in render() below (coordinator feedback:
       // a plain <span> with per-button marginRight let the group wrap).
       fixed: 'right',
-      width: 160,
+      // Hug column (`width` is only a floor under table-layout: auto): the cell is
+      // flex-nowrap, so the column sizes to the widest button group + cell padding,
+      // tracking button size and font-size settings with no hardcoded px.
+      width: 1,
+      align: 'right',
       onCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       render: (_, msg) => {
         const isDeletingThis = deletingId === msg.id;
@@ -810,10 +847,23 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         const rowBusy = isDeletingThis || isSendingBackThis;
         const canEditPosted = msg.status === 'approved' || msg.status === 'edit_failed';
         return (
-          <span style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px' }}>
+          <span style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
             {/* HDD-TODO — merged in from the removed standalone View SMS
                 column; leftmost control in the Actions group. */}
             <ViewSmsButton onClick={() => setSmsModalTarget(msg)} />
+            {/* HDD-TODO #339 — a split row opens the popup on its Split tab.
+                Deleted rows can never be auto-tagged, so no button there. */}
+            {msg.status !== 'deleted' && (
+              <Tooltip title="Auto Tag">
+                <Button
+                  size="small"
+                  icon={<TagsOutlined />}
+                  disabled={rowBusy}
+                  aria-label="Auto Tag"
+                  onClick={() => setAutoTagTargets([msg])}
+                />
+              </Tooltip>
+            )}
             {canEditPosted && (
               <Tooltip title="Send back to review">
                 <Button
@@ -883,6 +933,39 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
   // sibling scroll.x / tableLayout / selection-width values travel with
   // it because all four only make sense together (see ColumnResizeResult).
   const desktopColumns = desktopResize.columns;
+
+  // HDD-TODO #339 — "select all" = every row the table's filters leave, across
+  // all pages (antd's default header checkbox is page-scoped, see
+  // .claude/skills/antd-table-pagination-select-all). Intersected with the live
+  // rows so an SSE refresh that dropped a row can't leave a stale id selectable.
+  // Same onFilter functions the columns use; a row passes a column when any of
+  // that column's selected filter values matches (antd's own semantics).
+  const filteredIds = rows.filter((r) => columns.every((col) => {
+    const vals = activeFilters[String(col.key)];
+    return !vals || vals.length === 0 || !('onFilter' in col) || !col.onFilter
+      || vals.some((v) => (col.onFilter as (value: unknown, rec: Message) => boolean)(v, r));
+  })).map((r) => r.id);
+  const selectedSet = new Set(selectedRowKeys);
+  const { allSelected, someSelected } = computeSelectionState(selectedRowKeys, filteredIds);
+  // Drop selected keys a filter change (or refresh) removed from the filtered set.
+  useEffect(() => {
+    const keep = new Set(filteredIds);
+    if (selectedRowKeys.some((k) => !keep.has(k))) setSelectedRowKeys((ks) => ks.filter((k) => keep.has(k)));
+  });
+  const rowSelection = {
+    // antd's default 32px is narrower than checkbox + 2x cell padding; with the
+    // global th/td overflow:hidden that clips the checkbox to a sliver. Floor it.
+    columnWidth: Math.max(desktopResize.selectionColumnWidth ?? 0, 2 * cellPaddingPx + 16),
+    selectedRowKeys,
+    onChange: (keys: (string | number)[]) => setSelectedRowKeys(keys as number[]),
+    columnTitle: (
+      <Checkbox
+        checked={allSelected}
+        indeterminate={someSelected}
+        onChange={() => setSelectedRowKeys(computeToggleSelectAll(selectedRowKeys, filteredIds))}
+      />
+    ),
+  };
 
   // HDD-TODO #203 — mobile-only chip filters. Desktop's <Table
   // dataSource={rows}> below is untouched and still filters internally via
@@ -1128,8 +1211,10 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         <ManualMessageDialog onClose={() => { setManualOpen(false); void refresh(); }} />
       )}
       <div
+        ref={headingRef}
+        class="ak-sticky-heading"
         style={{
-          marginBottom: '20px', display: 'flex', alignItems: 'center',
+          paddingBottom: '20px', display: 'flex', alignItems: 'center',
           // HDD-TODO #240 — same hardening as ReviewTable's identical row:
           // `ashkeeper-qa` measured this row actually wrapping onto two
           // lines at 320px (h2 top 202.02, button top 241.70) — "History" +
@@ -1160,9 +1245,23 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
             above. `flexShrink: 0` here is Review's button-group treatment
             applied directly to this single button, since there's no
             bulk-actions bar sharing this row to group it with. */}
-        <Button icon={<PlusOutlined />} onClick={() => setManualOpen(true)} style={{ flexShrink: 0 }}>
-          Add Message
-        </Button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flexShrink: 0 }}>
+          {!isMobile && selectedRowKeys.length > 0 && (
+            <>
+              <span style={{ color: 'var(--color-muted)', fontSize: '0.8rem' }}>{selectedRowKeys.length} selected</span>
+              <Button
+                icon={<TagsOutlined />}
+                onClick={() => setAutoTagTargets(rows.filter((r) => selectedSet.has(r.id)))}
+                style={{ flexShrink: 0 }}
+              >
+                Auto Tag
+              </Button>
+            </>
+          )}
+          <Button icon={<PlusOutlined />} onClick={() => setManualOpen(true)} style={{ flexShrink: 0 }}>
+            Add Message
+          </Button>
+        </div>
       </div>
       {isMobile ? (
         <>
@@ -1177,13 +1276,18 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
       ) : (
         // Item #7 — see ReviewTable.tsx's identical wrapper for why this is
         // a div border, not antd's `bordered` prop.
-        <div style={{ border: '1px solid var(--color-border)', borderRadius: '4px', overflow: 'hidden' }}>
+        // overflow: clip, not hidden: hidden makes this a scroll container and breaks the table's sticky header.
+        // position+z-index 0: own stacking context, so no antd internal z-index can rise above the pinned banner/heading.
+        <div style={{ border: '1px solid var(--color-border)', borderRadius: '4px', borderTop: 'none', overflow: 'clip', position: 'relative', zIndex: 0 }}>
           <Table
             rowKey="id"
             columns={desktopColumns}
             components={{ header: { cell: ResizableHeaderCell } }}
             dataSource={rows}
-            pagination={{ defaultPageSize: TABLE_PAGE_SIZE }}
+            rowSelection={rowSelection}
+            sticky={{ offsetHeader: stickyOffset }}
+            onChange={(_p: unknown, filters: Record<string, unknown[] | null>) => setActiveFilters(filters)}
+            pagination={{ pageSize: tablePageSize, pageSizeOptions: PAGE_SIZE_OPTIONS, onChange: (_page: number, size: number) => setTablePageSize(size) }}
             onRow={onRowElevation}
             rowClassName={(msg: Message) => (highlightedId === msg.id ? 'ak-row-highlight' : '')}
             // HDD-TODO #326 — 'max-content' until this table's first
@@ -1195,6 +1299,14 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
             tableLayout={desktopResize.tableLayout}
           />
         </div>
+      )}
+      {autoTagTargets && (
+        <AutoTagDialog
+          targets={autoTagTargets}
+          onClose={() => setAutoTagTargets(null)}
+          onApplied={() => setSelectedRowKeys([])}
+          onSplitSaved={() => void refresh()}
+        />
       )}
       <ApiCallModal
         open={apiCallTarget !== null}
