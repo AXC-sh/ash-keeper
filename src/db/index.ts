@@ -5,7 +5,8 @@ import * as schema from './schema.js';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 
-const migrationsFolder = new URL('migrations', import.meta.url).pathname;
+// cwd-relative, not import.meta.url: after `astro build` this module runs from dist/server/chunks.
+const migrationsFolder = resolve('src/db/migrations');
 
 export function makeDb(dbPath: string) {
   mkdirSync(resolve(dbPath, '..'), { recursive: true });

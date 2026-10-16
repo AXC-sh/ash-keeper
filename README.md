@@ -19,10 +19,12 @@ Messages move through a status lifecycle (`staged`, `pending_triage`, `pending_r
 ```
 pnpm install
 cp .env.example .env
-pnpm db:migrate
 pnpm dev        # development server
 pnpm build      # production build
+node dist/server/entry.mjs   # start the production build (run from the repo root)
 ```
+
+Migrations apply automatically on startup. Both `pnpm dev` and the production server resolve `src/db/migrations` and `./data/ashkeeper.sqlite` relative to the working directory, so start them from the repo root.
 
 Other scripts: `pnpm test` (vitest), `pnpm db:generate` (create a migration after a schema change), `pnpm preview`.
 
