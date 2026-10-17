@@ -28,6 +28,8 @@ const STRING_EDITABLE_KEYS = [
   'customNote',
   // HDD-TODO #229 — Firefly category_name, plain string.
   'category',
+  // HDD-TODO #347 — manual transactions only (see EditableFields).
+  'description',
 ] as const;
 
 const MAPPING_ID_EDITABLE_KEYS = [

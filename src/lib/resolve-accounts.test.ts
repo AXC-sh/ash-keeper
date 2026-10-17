@@ -861,13 +861,16 @@ describe('attachResolved* — ingestResolved fields (tier 0 excluded)', () => {
     expect(row.ingestResolvedTo).toBe('Fooddash Market'); // tiers 1-4, then redirected
   });
 
-  it('nulls both fields consistently when the row has no type (typeCardResolvesSide === null)', () => {
+  // HDD-TODO #347 — a typeless row resolves only through tier 0 (that is
+  // where a manual transaction keeps its From/To); the ingest-time name
+  // stays null on both sides, since no auto-tag rule can match a typeless row.
+  it('typeless row: only tier 0 resolves, ingest names stay null', () => {
     const typeless = { ...baseRow, typeCardResolvesSide: null, manualToAccount: 'Grill House' };
     const [fromRow] = attachResolvedFrom([typeless], cardMappings, noOverrides);
     const [toRow] = attachResolvedTo([typeless], cardMappings, noOverrides);
     expect(fromRow.resolvedFrom).toBeNull();
     expect(fromRow.ingestResolvedFrom).toBeNull();
-    expect(toRow.resolvedTo).toBeNull();
+    expect(toRow.resolvedTo).toBe('Grill House');
     expect(toRow.ingestResolvedTo).toBeNull();
   });
 

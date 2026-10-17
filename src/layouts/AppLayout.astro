@@ -69,7 +69,7 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
           // — kept in sync manually, same reason as stripArabicFallback above
           // (this script runs before any component module loads, so it can't
           // import the real lists).
-          var ARABIC_FONT_VALUES = ["'Kawkab Mono', monospace", "'Cairo', sans-serif", "'Noto Sans Arabic', sans-serif", "'Tajawal', sans-serif"];
+          var ARABIC_FONT_VALUES = ["'Noto Kufi Arabic', sans-serif", "'Kawkab Mono', monospace", "'Cairo', sans-serif", "'Noto Sans Arabic', sans-serif", "'Tajawal', sans-serif"];
           var f = localStorage.getItem('ashkeeper-font');
           if (f) f = stripArabicFallback(f);
           var fa = localStorage.getItem('ashkeeper-font-arabic');

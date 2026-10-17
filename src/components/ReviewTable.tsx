@@ -1,4 +1,5 @@
-import { useState, useCallback, useMemo, useEffect } from 'preact/hooks';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'preact/hooks';
+import { useStickyOffset } from './useStickyOffset.js';
 import { ConfigProvider, Table, Button, Tag, Empty, Tooltip, Popover, Popconfirm, Input, Modal, Drawer, Dropdown, DatePicker, TimePicker, Checkbox, AutoComplete, Select } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
@@ -6,7 +7,7 @@ import { notify } from './notify.js';
 import {
   LoadingOutlined, GlobalOutlined, WarningOutlined, EditOutlined, RetweetOutlined,
   DeleteOutlined, MoreOutlined, FireFilled, ReloadOutlined,
-  FileDoneOutlined, CheckOutlined, CloseOutlined, SendOutlined, PlusOutlined,
+  FileDoneOutlined, CheckOutlined, CloseOutlined, SendOutlined,
   BugOutlined, EyeInvisibleOutlined, ThunderboltOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -29,7 +30,8 @@ import { CategoryTagBadges, parseTags } from './CategoryTagBadges.jsx';
 import { SplitEditor, EditDialogFooter, SwapRegion } from './SplitEditor.jsx';
 import { checkDraftSplit, seedSplit, splitsPayload, draftSplitsFromJson, type DraftSplitPart } from './split-amounts.js';
 import { DiagnoseMatchModal } from './DiagnoseMatchModal.jsx';
-import { ManualMessageDialog } from './ManualMessageDialog.jsx';
+import { AddMessageButton } from './AddMessageButton.jsx';
+import { typeColumnLabel, isManualTxRow } from '../lib/manual-row.js';
 import { StatusCountBadge } from './StatusCountBadge.jsx';
 import { MobileCardList } from './MobileCardList.jsx';
 import { useIsMobile } from './useIsMobile.js';
@@ -124,6 +126,8 @@ interface Message {
   // transaction — parallel backend task adds the DB column and payload
   // wiring; this is the pure client-side type addition.
   customNote: string | null;
+  // HDD-TODO #347 — Firefly description; only editable on manual_tx rows.
+  description: string | null;
   // HDD-TODO #229 — Firefly category_name, plain string.
   category: string | null;
   // HDD-TODO #229 — raw JSON text (same convention as tokenValues), parsed
@@ -182,6 +186,7 @@ interface EditDraft {
   // wrong.
   computedBaseAmount: string;
   customNote: string;
+  description: string; // HDD-TODO #347 — manual_tx rows only
   category: string;
   // HDD-TODO #229 — a real array in the draft (unlike Message.tags, which
   // stays raw JSON text) — draftFromMessage/saveEdit are the two points
@@ -209,6 +214,7 @@ const EDIT_FIELD_LABEL: Record<keyof EditDraft, string> = {
   extractedTime: 'Time',
   computedBaseAmount: 'Converted amount',
   customNote: 'Note',
+  description: 'Description',
   category: 'Category',
   tags: 'Tags',
 };
@@ -238,6 +244,7 @@ function draftFromMessage(msg: Message): EditDraft {
     extractedTime: msg.extractedTime ?? '',
     computedBaseAmount: msg.computedBaseAmount ?? '',
     customNote: msg.customNote ?? '',
+    description: msg.description ?? '',
     category: msg.category ?? '',
     tags: msg.tags ? (JSON.parse(msg.tags) as string[]) : [],
   };
@@ -376,7 +383,6 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   const [togglingIgnoreTypeId, setTogglingIgnoreTypeId] = useState<number | null>(null);
   const [bulkRematching, setBulkRematching] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [manualOpen, setManualOpen] = useState(false); // HDD-TODO #45
   // Ids that arrived via a live 'message:new' SSE event since this
   // component mounted — deliberately NOT seeded from initialMessages, so a
   // row present on page load never gets flagged "new". Clearing policy:
@@ -389,6 +395,8 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   const [newlyArrivedIds, setNewlyArrivedIds] = useState<Set<number>>(new Set());
   const isMobile = useIsMobile();
   const [tablePageSize, setTablePageSize] = useTablePageSize();
+  const headingRef = useRef<HTMLDivElement>(null);
+  const stickyOffset = useStickyOffset(headingRef);
   const closeEditDrawer = useCallback(() => { setEditTarget(null); setEditDraft(null); setEditFocusField(null); }, []);
   const swipeScopeClass = useSwipeToClose(isMobile && editTarget !== null, closeEditDrawer); // HDD-TODO #50
   const accountTypeLookup = useFireflyAccountLookup();
@@ -497,8 +505,11 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       };
       for (const key of Object.keys(editDraft) as (keyof EditDraft)[]) {
         if (key === 'manualFrom' || key === 'manualTo' || key === 'computedBaseAmount' || key === 'tags') continue;
+        if (key === 'description') continue; // sent below, manual rows only
         body[key] = editDraft[key].trim() || null;
       }
+      // HDD-TODO #347 — a manual transaction's description is required; never blank it.
+      if (isManualTxRow(editTarget) && editDraft.description.trim()) body.description = editDraft.description.trim();
       // HDD-TODO #201 — only sent when the user actually edited the
       // converted-amount field this session (see baseAmountTouched's own
       // comment). Omitting the key entirely when untouched — rather than
@@ -723,11 +734,14 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // per-row (different messages have different field values), there's no
   // sensible single form for editing several at once.
   async function rematchSelected() {
-    if (selectedRowKeys.length === 0) return;
+    // HDD-TODO #347 — manual transactions never went through the parser.
+    const manualIds = new Set(pending.filter(isManualTxRow).map((m) => m.id));
+    const ids = selectedRowKeys.filter((id) => !manualIds.has(Number(id)));
+    if (ids.length === 0) return;
     setBulkRematching(true);
     try {
       const results = await Promise.all(
-        selectedRowKeys.map((id) => fetch(`/api/messages/${id}/rematch`, { method: 'POST' })),
+        ids.map((id) => fetch(`/api/messages/${id}/rematch`, { method: 'POST' })),
       );
       const failed = results.filter((r) => !r.ok).length;
       void notify.info(failed > 0
@@ -784,7 +798,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // list — stays correct as banks are added/removed in Settings. Filter must
   // match what the column renders (typeName, falling back to bankSlug) —
   // see HDD-TODO #156.
-  const typeFilters = [...new Set(pending.map((m) => m.typeName ?? m.bankSlug))]
+  const typeFilters = [...new Set(pending.map(typeColumnLabel))]
     .sort()
     .map((label) => ({ text: label, value: label }));
 
@@ -1005,7 +1019,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       sorter: (a, b) => a.bankSlug.localeCompare(b.bankSlug),
       filters: typeFilters,
-      onFilter: (value, msg) => (msg.typeName ?? msg.bankSlug) === value,
+      onFilter: (value, msg) => typeColumnLabel(msg) === value,
       // HDD-TODO #83 — this used to also show a "MANUAL" Tag (msg.source ===
       // 'manual') via a flex row; that's now a Source KVP card in
       // SmsBodyModal instead (see the SmsBodyModal source={} prop below),
@@ -1013,8 +1027,12 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       // Tag is gone too.
       render: (_, msg) => (
         <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.3 }}>
-          <span>{msg.typeName ?? msg.bankSlug}</span>
+          <span>{typeColumnLabel(msg)}</span>
           {msg.typeName && <span style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}>{msg.bankSlug}</span>}
+          {/* HDD-TODO #347 — a manual row has no SMS, so its description is the only identifying text. */}
+          {isManualTxRow(msg) && msg.description && (
+            <span dir="auto" style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}>{msg.description}</span>
+          )}
         </span>
       ),
     },
@@ -1191,7 +1209,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       // antd-table-responsive-width skill) and an explicit width so the
       // fixed column reserves the correct space; bumped from the old
       // hug-column `width: 1` to fit the merged-in View SMS button plus
-      // Approve/Reject/⋮.
+      // Approve/Reject/⋮. Now back to a hug column (see width below).
       fixed: 'right',
       // Coordinator feedback (post-initial-pass) — the button group was
       // wrapping onto two lines: the old per-button `marginRight` spacing
@@ -1199,7 +1217,11 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       // itself, and 220px wasn't wide enough for View SMS + Approve +
       // Reject + ⋮ side by side. Widened to fit all four controls on one
       // row with real gap spacing (see the flex wrapper in render() below).
-      width: 320,
+      // Hug column like History's: `width` is only a floor under table-layout:
+      // auto, so with the nowrap flex group below it sizes to the widest button
+      // group + cell padding (no hardcoded px, tracks font-size).
+      width: 1,
+      align: 'right',
       onCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       render: (_, msg) => {
         const blocked = needsBaseAmount(msg, preferredCurrency, currencyOverrides);
@@ -1230,11 +1252,12 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
           // width exceeded the cell, even with onCell's whiteSpace:nowrap
           // (that only guards text runs, not block/inline-flex children
           // like antd Buttons). gap replaces the old marginRight spacing.
-          <span style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px' }}>
+          <span style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
             {/* HDD-TODO — merged in from the removed standalone View SMS
                 column; leftmost control in the Actions group, same
                 ViewSmsButton/onClick wiring the old column used. */}
-            <ViewSmsButton onClick={() => setSmsModalTarget(msg)} />
+            {/* HDD-TODO #347 — a manual transaction has no SMS to view. */}
+            {!isManualTxRow(msg) && <ViewSmsButton onClick={() => setSmsModalTarget(msg)} />}
             {blocked
               ? <Tooltip title="Enter a base amount before approving (§7.7)">{approveButton}</Tooltip>
               : approveButton}
@@ -1268,8 +1291,11 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
                   // same render() output), so a separate menu entry was a
                   // true duplicate. One canonical way to open the SMS body.
                   { key: 'edit', label: 'Edit extracted fields', icon: <EditOutlined /> },
-                  { key: 'rematch', label: 'Re-match against current message types', icon: <RetweetOutlined /> },
-                  { key: 'diagnose', label: 'Diagnose match', icon: <BugOutlined /> },
+                  // HDD-TODO #347 — manual rows never went through the parser.
+                  ...(isManualTxRow(msg) ? [] : [
+                    { key: 'rematch', label: 'Re-match against current message types', icon: <RetweetOutlined /> },
+                    { key: 'diagnose', label: 'Diagnose match', icon: <BugOutlined /> },
+                  ]),
                   {
                     key: 'ignoreType',
                     label: 'Ignore this message template',
@@ -1447,6 +1473,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
     ? 'Not available for foreign-currency transactions.'
     : null;
   const editFieldKeys = (Object.keys(EDIT_FIELD_LABEL) as (keyof EditDraft)[])
+    .filter((key) => key !== 'description' || (editTarget !== null && isManualTxRow(editTarget)))
     .filter((key) => key !== 'computedBaseAmount' || editDraftIsForeign)
     ;
 
@@ -1594,6 +1621,13 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
               showMappingTab
               bankSlug={editTarget?.bankSlug}
             />
+          ) : key === 'description' ? (
+            <Input
+              value={editDraft.description}
+              dir="auto"
+              onChange={(e: { target: { value: string } }) =>
+                setEditDraft(d => d && { ...d, description: e.target.value })}
+            />
           ) : key === 'customNote' ? (
             // Free-text note posted to Firefly's `notes` field — a full
             // Input.TextArea rather than the single-line Input other
@@ -1721,15 +1755,11 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   return (
     <ConfigProvider theme={theme} renderEmpty={renderEmpty}>
       {modalContextHolder}
-      {manualOpen && (
-        // HDD-TODO #45 — same ManualMessageDialog used from History; refresh()
-        // here re-pulls pending_review/post_failed so a message landing
-        // straight in Review shows up without a manual page reload.
-        <ManualMessageDialog onClose={() => { setManualOpen(false); void refresh(); }} />
-      )}
       <div
+        ref={headingRef}
+        class="ak-sticky-heading"
         style={{
-          marginBottom: '20px', display: 'flex', alignItems: 'center',
+          paddingBottom: '20px', display: 'flex', alignItems: 'center',
           // HDD-TODO #240 — was `justify-content: space-between,
           // flex-wrap: wrap`: on mobile the bulk-actions bar is pulled out
           // of this row entirely (position: fixed, see .ak-bulk-actions-bar
@@ -1825,9 +1855,9 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
               (the leading "+" in the ticket text is the existing
               PlusOutlined icon, not literal text to add). Same label used
               on HistoryTable's identical button, for consistency. */}
-          <Button icon={<PlusOutlined />} onClick={() => setManualOpen(true)}>
-            Add Message
-          </Button>
+          {/* HDD-TODO #45/#347 — split button; refresh() on dialog close re-pulls
+              pending_review/post_failed so a new row shows without a reload. */}
+          <AddMessageButton onChanged={() => void refresh()} />
         </div>
       </div>
       {isMobile ? (
@@ -1868,7 +1898,9 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
         // colorBorderSecondary (the same #3a332c the table's own row
         // dividers already use) rather than antd's `bordered` prop, which
         // draws internal cell gridlines instead of a single outer border.
-        <div style={{ border: '1px solid var(--color-border)', borderRadius: '4px', overflow: 'hidden' }}>
+        // Sticky header: see HistoryTable's identical wrapper (overflow: clip, own stacking
+        // context, border-top carried by .ant-table-sticky-holder).
+        <div style={{ border: '1px solid var(--color-border)', borderRadius: '4px', borderTop: 'none', overflow: 'clip', position: 'relative', zIndex: 0 }}>
           <Table
             rowKey="id"
             columns={desktopColumns}
@@ -1878,6 +1910,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             onRow={rowPropsWithGlow}
             rowClassName={(msg: Message) => (highlightedId === msg.id ? 'ak-row-highlight' : '')}
             rowSelection={rowSelection}
+            sticky={{ offsetHeader: stickyOffset }}
             // HDD-TODO #326 — 'max-content' until this table's first
             // resize, then the explicit widths' pixel total; see
             // ColumnResizeResult. Still always set, so the table scrolls

@@ -7,11 +7,12 @@ import { useBalanceObfuscation } from './useBalanceObfuscation.js';
 import { maskJsonAmounts, maskAmountsInText } from '../lib/obfuscate.js';
 import { KvpCard, KVP_GRID_STYLE, KVP_GRID_STYLE_WIDE, isShortKvpValue } from './KvpCard.js';
 import { CHEVRON_STROKE_COLOR } from './select-style.js';
+import { typeColumnLabel } from '../lib/manual-row.js';
 
 // Matches FireflyAccountSelect.tsx's AccountSelectChevron — same thin-stroke
 // chevron treatment (HDD-TODO #38), reused here instead of antd's bold
 // DownOutlined so the Response section's toggle looks consistent with it.
-function CollapseChevron({ open }: { open: boolean }) {
+export function CollapseChevron({ open }: { open: boolean }) {
   return (
     <svg
       width={15} height={15} viewBox="0 0 24 24" fill="none"
@@ -281,11 +282,11 @@ export function ApiCallModal({
           {bankSlug !== undefined && (
             <KvpCard
               label="Bank"
-              value={bankSlug}
+              value={typeColumnLabel({ typeName: null, bankSlug })}
               half
               children={
                 <Tag color="var(--color-border)" style={{ fontFamily: 'var(--font-mono)', margin: 0 }}>
-                  {bankSlug}
+                  {typeColumnLabel({ typeName: null, bankSlug })}
                 </Tag>
               }
             />

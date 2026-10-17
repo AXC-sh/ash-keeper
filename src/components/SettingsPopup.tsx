@@ -35,10 +35,12 @@ import { selectChevronStyle } from './select-style.js';
 import { useFireflyCategories, useFireflyTags } from './useFireflyCategoriesAndTags.js';
 import { pluralize, agree } from './plural.js';
 import { parseTags } from '../lib/tags.js';
+import { CollapseChevron } from './ApiCallModal.js';
 import type { AccountOverrideEventDetail } from '../lib/account-override-event.js';
 import type { AutoTagRuleEventDetail } from '../lib/auto-tag-event.js';
+import type { ManualTxTemplate } from '../lib/manual-row.js';
 
-type Pane = 'appearance' | 'firefly' | 'message-types' | 'account-overrides' | 'auto-tag' | 'dynamic-tokens' | 'currency-overrides' | 'bulk-import' | 'tasker' | 'network';
+type Pane = 'appearance' | 'firefly' | 'message-types' | 'account-overrides' | 'auto-tag' | 'manual-templates' | 'dynamic-tokens' | 'currency-overrides' | 'bulk-import' | 'tasker' | 'network';
 
 // ONE prefill slot, discriminated — not one nullable state per source.
 //
@@ -221,14 +223,16 @@ const MAIN_FONT_OPTIONS = [
 // exception: it isn't on Google Fonts at all, so it's vendored locally —
 // see the @font-face block in global.css and
 // public/fonts/kawkab-mono/LICENSE.txt for provenance. First 4 match #81's
-// own ticket listing verbatim; Noto Kufi Arabic appended at the end since
-// #233 didn't specify a position.
+// own ticket listing verbatim. HDD-TODO #345: Noto Kufi Arabic moved to
+// index 0, which is also the default for a user with no stored choice
+// (getStoredArabicFont); keep global.css's --font-arabic and AppLayout.astro's
+// ARABIC_FONT_VALUES in step with this list.
 const ARABIC_FONT_OPTIONS = [
+  { label: 'Noto Kufi Arabic', value: "'Noto Kufi Arabic', sans-serif" },
   { label: 'Kawkab Mono', value: "'Kawkab Mono', monospace" },
   { label: 'Cairo', value: "'Cairo', sans-serif" },
   { label: 'Noto Sans Arabic', value: "'Noto Sans Arabic', sans-serif" },
   { label: 'Tajawal', value: "'Tajawal', sans-serif" },
-  { label: 'Noto Kufi Arabic', value: "'Noto Kufi Arabic', sans-serif" },
 ];
 
 // Item HDD-TODO #12 — the weight slider snaps to exactly these values per
@@ -293,6 +297,7 @@ const PANES: { id: Pane; label: string }[] = [
   { id: 'message-types', label: 'Banks' },
   { id: 'account-overrides', label: 'Account overrides' },
   { id: 'auto-tag', label: 'Auto tag' },
+  { id: 'manual-templates', label: 'Manual Transaction Templates' },
   { id: 'dynamic-tokens', label: 'Dynamic tokens' },
   { id: 'currency-overrides', label: 'Currency overrides' },
   { id: 'bulk-import', label: 'Bulk import' },
@@ -1409,13 +1414,17 @@ function AccountOverridesPane({
 
   useEffect(() => { void load(); }, []);
 
+  // HDD-TODO #346 — the picker has allowCustom on, so the value can be typed
+  // free text, which FireflyAccountSelect commits untrimmed. showMappingTab
+  // is off, so the value is always the 'firefly' shape (no bank-scoped picker
+  // for 'mapping') — narrowed explicitly anyway. A whitespace-only name
+  // trims to '' and must not enable Add.
+  const overrideName = newOverride?.kind === 'firefly' ? newOverride.name.trim() : '';
+  const addDisabled = saving || !newOriginal.trim() || !overrideName;
+
   async function handleAdd() {
     const originalAccountName = newOriginal.trim();
-    // allowCustom is false below, so a non-null value here is always the
-    // 'firefly' shape in practice (showMappingTab is also false — the
-    // 'mapping' shape has no bank-scoped picker to come from) — narrowed
-    // explicitly anyway rather than assuming the union away.
-    if (!originalAccountName || !newOverride || newOverride.kind !== 'firefly') return;
+    if (!originalAccountName || !overrideName) return;
     setSaving(true);
     setError(null);
     try {
@@ -1424,7 +1433,7 @@ function AccountOverridesPane({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           originalAccountName,
-          overrideAccountName: newOverride.name,
+          overrideAccountName: overrideName,
         }),
       });
       if (!res.ok) {
@@ -1524,25 +1533,28 @@ function AccountOverridesPane({
                     value={newOverride}
                     onChange={setNewOverride}
                     placeholder="Override to"
-                    allowCustom={false}
+                    allowCustom
                     showMappingTab={false}
                   />
                 </div>
                 <button
                   onClick={() => void handleAdd()}
-                  disabled={saving || !newOriginal.trim() || !newOverride}
+                  disabled={addDisabled}
                   style={{
                     background: 'none', border: '1px solid var(--color-border)', borderRadius: '4px',
                     color: 'var(--color-muted)',
-                    cursor: (saving || !newOriginal.trim() || !newOverride) ? 'not-allowed' : 'pointer',
+                    cursor: addDisabled ? 'not-allowed' : 'pointer',
                     width: ACCOUNT_OVERRIDE_ACTION_WIDTH, padding: '6px 0', fontSize: '0.8rem',
-                    opacity: (saving || !newOriginal.trim() || !newOverride) ? 0.5 : 1,
+                    opacity: addDisabled ? 0.5 : 1,
                     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
                   }}
                 >
                   <PlusOutlined /> Add
                 </button>
               </div>
+              <p style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '8px 0 0' }}>
+                A new name only works as an expense destination or revenue source; Firefly won't create asset accounts for you.
+              </p>
             </>
           )}
           {error && (
@@ -1814,6 +1826,37 @@ export function autoTagPreviewText(result: AutoTagApplyResult, scope: string): s
   return `${checked}. Will set a category on ${result.categoriesSet} and tags on ${result.tagsSet}.${skipped}`;
 }
 
+// HDD-TODO #344 — collapsed accordion line: `To account → Category · Tags`,
+// omitting an empty segment with its separator. Truncated via CSS ellipsis on
+// the .ak-autotag-head-text wrapper; user-content spans keep dir="auto".
+function autoTagSummary(rule: AutoTagRule, isMobile: boolean): preact.JSX.Element {
+  const tags = parseTags(rule.tags);
+  const hasOutcome = !!rule.category || tags.length > 0;
+  const pills = (
+    <span className={isMobile ? 'ak-autotag-pills ak-autotag-pills-wrap' : 'ak-autotag-pills'}>
+      {rule.category && <AutoTagPill text={rule.category} />}
+      {tags.map(t => <AutoTagPill key={t} text={t} />)}
+    </span>
+  );
+  // Desktop: one flex row, only the To account span shrinks (ellipsis); the
+  // arrow and pills keep natural size. Mobile (owner decision): two lines —
+  // To account on line 1, pills on line 2 (wrapping, nothing clipped), no arrow.
+  return (
+    <span className={isMobile ? 'ak-autotag-head-text ak-autotag-head-text-m' : 'ak-autotag-head-text'}>
+      <span className="ak-autotag-head-to" dir="auto">{rule.toAccount}</span>
+      {hasOutcome && !isMobile && <span style={{ flex: 'none', padding: '0 6px' }}>→</span>}
+      {hasOutcome && pills}
+    </span>
+  );
+}
+
+// Display-only twin of antd's Select `mode="tags"` selection item (see
+// .ak-autotag-pill in global.css for the source of every value). Not
+// interactive, so no FAHEDPIS states.
+function AutoTagPill({ text }: { text: string }) {
+  return <span className="ak-autotag-pill" dir="auto">{text}</span>;
+}
+
 // `node` is deliberately non-nullable: every cell renders something in every
 // row shape, including an unset Category/Tags on a saved rule, which gets a
 // muted em dash rather than a hole (see AUTO_TAG_EMPTY_VALUE_STYLE). Typing
@@ -1833,7 +1876,7 @@ interface AutoTagCell { label: string; node: preact.JSX.Element }
 // unlabelled readonly spans with no way to tell From from To; only the 390px
 // branch labelled them. That was a real usability gap, not a deliberate
 // desktop/mobile distinction, so it isn't preserved here.
-function AutoTagRuleCard({ isMobile, variant, lead, criteria, outcome, actions, footer }: {
+function AutoTagRuleCard({ isMobile, variant, lead, criteria, outcome, actions, footer, summary, open, onToggle }: {
   isMobile: boolean;
   variant: 'saved' | 'add';           // picks the card style only
   lead: preact.JSX.Element;           // the WHEN micro-label, or the "New rule" label
@@ -1841,7 +1884,13 @@ function AutoTagRuleCard({ isMobile, variant, lead, criteria, outcome, actions, 
   outcome: AutoTagCell[];             // exactly 2 — category, tags
   actions: preact.JSX.Element | null; // bottom-right cluster; null on the add card
   footer: preact.JSX.Element | null;  // the "+ Add" button on the add card
+  // HDD-TODO #344 — set only on a saved read-only rule: renders `summary` as
+  // an accordion header button and shows the body only while `open`.
+  summary?: preact.JSX.Element;
+  open?: boolean;
+  onToggle?: () => void;
 }) {
+  const collapsed = summary !== undefined && !open;
   const fieldGridStyle: preact.JSX.CSSProperties = {
     display: 'grid',
     gridTemplateColumns: isMobile ? AUTO_TAG_FIELD_GRID_MOBILE : AUTO_TAG_FIELD_GRID,
@@ -1876,15 +1925,41 @@ function AutoTagRuleCard({ isMobile, variant, lead, criteria, outcome, actions, 
 
   return (
     <div style={cardStyle}>
-      {lead}
-      <div style={fieldGridStyle}>
-        {criteria.map((c, i) => cell(c, i === 0))}
-      </div>
-      <span style={AUTO_TAG_WHEN_STYLE}>Then</span>
-      <div style={fieldGridStyle}>
-        {outcome.map(c => cell(c))}
-      </div>
-      {actions}
+      {summary && (
+        // Negative margin = the card's own padding, so the hover/focus
+        // surface covers the whole card top. Idle background lives in the
+        // .ak-autotag-head class (not inline) so :hover can change it.
+        <button
+          type="button"
+          className="ak-autotag-head"
+          aria-expanded={!!open}
+          onClick={onToggle}
+          style={{
+            // Bottom margin cancels the card's bottom padding only while
+            // collapsed; open, it is 0 so the body starts the card's normal
+            // 8px section gap (cardStyle `gap`) below the header.
+            margin: `-14px ${isMobile ? '-12px' : '-16px'} ${open ? '0' : '-14px'}`,
+            padding: isMobile ? '14px 12px' : '14px 16px',
+            borderRadius: open ? '7px 7px 0 0' : '7px',
+          }}
+        >
+          {summary}
+          <span className="ak-autotag-chevron"><CollapseChevron open={!!open} /></span>
+        </button>
+      )}
+      {!collapsed && (
+        <>
+          {lead}
+          <div style={fieldGridStyle}>
+            {criteria.map((c, i) => cell(c, i === 0))}
+          </div>
+          <span style={AUTO_TAG_WHEN_STYLE}>Then</span>
+          <div style={fieldGridStyle}>
+            {outcome.map(c => cell(c))}
+          </div>
+          {actions}
+        </>
+      )}
       {footer}
     </div>
   );
@@ -1912,6 +1987,13 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
   const [adding, setAdding] = useState(false);
 
   const [editingId, setEditingId] = useState<number | null>(null);
+  // HDD-TODO #344 — accordion state; every rule starts collapsed, several may be open.
+  const [openIds, setOpenIds] = useState<Set<number>>(() => new Set());
+  const toggleOpen = (id: number) => setOpenIds(prev => {
+    const next = new Set(prev);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const [editTypeId, setEditTypeId] = useState<number | null>(null);
   const [editFrom, setEditFrom] = useState<AccountFieldValue | null>(null);
   const [editTo, setEditTo] = useState<AccountFieldValue | null>(null);
@@ -2027,6 +2109,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
   }
 
   function startEdit(rule: AutoTagRule) {
+    setOpenIds(prev => new Set(prev).add(rule.id)); // keep it open after Save/Cancel
     setEditingId(rule.id);
     setEditTypeId(rule.messageTypeId);
     setEditFrom({ kind: 'firefly', name: rule.fromAccount });
@@ -2296,6 +2379,9 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
                     key={rule.id}
                     isMobile={isMobile}
                     variant="saved"
+                    open={openIds.has(rule.id)}
+                    onToggle={() => toggleOpen(rule.id)}
+                    summary={autoTagSummary(rule, isMobile)}
                     lead={<span style={AUTO_TAG_WHEN_STYLE}>When</span>}
                     criteria={[
                       { label: 'Message type', node: <span style={AUTO_TAG_VALUE_STYLE} dir="auto">{autoTagRuleTypeLabel(rule)}</span> },
@@ -2312,13 +2398,13 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
                       {
                         label: 'Category',
                         node: rule.category
-                          ? <span style={AUTO_TAG_VALUE_STYLE} dir="auto">{rule.category}</span>
+                          ? <span style={AUTO_TAG_VALUE_STYLE}><AutoTagPill text={rule.category} /></span>
                           : <span style={AUTO_TAG_EMPTY_VALUE_STYLE} role="img" aria-label="No category">—</span>,
                       },
                       {
                         label: 'Tags',
                         node: parseTags(rule.tags).length > 0
-                          ? <span style={AUTO_TAG_VALUE_STYLE} dir="auto">{parseTags(rule.tags).join(', ')}</span>
+                          ? <span style={AUTO_TAG_VALUE_STYLE}>{parseTags(rule.tags).map(t => <AutoTagPill key={t} text={t} />)}</span>
                           : <span style={AUTO_TAG_EMPTY_VALUE_STYLE} role="img" aria-label="No tags">—</span>,
                       },
                     ]}
@@ -2431,6 +2517,310 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
             )}
           </div>
         )}
+      </div>
+    </ConfigProvider>
+  );
+}
+
+// ─── Manual transaction templates pane ────────────────────────────────────────
+
+// HDD-TODO #347 — CRUD over /api/manual-tx-templates. Same accordion-of-glass-
+// cards look as AutoTagPane (AUTO_TAG_CARD_STYLE, .ak-autotag-head); the
+// "New template" card stays open. A saved card opens straight into its edit
+// form (no separate read-only view): there is no Apply-style action to hang
+// off a read-only face, so a view/edit toggle would only add a click.
+// Date and time are deliberately not stored (the form opens at "now").
+type TplDirection = 'withdrawal' | 'deposit' | 'transfer';
+
+interface TplDraft {
+  name: string;
+  direction: TplDirection;
+  from: AccountFieldValue | null;
+  to: AccountFieldValue | null;
+  amount: string;
+  description: string;
+  category: string;
+  tags: string[];
+  note: string;
+  currency: string | null;
+}
+
+const EMPTY_TPL_DRAFT: TplDraft = {
+  name: '', direction: 'withdrawal', from: null, to: null, amount: '',
+  description: '', category: '', tags: [], note: '', currency: null,
+};
+
+const tplDraftFrom = (t: ManualTxTemplate): TplDraft => ({
+  name: t.name,
+  direction: t.direction,
+  from: t.fromAccount ? { kind: 'firefly', name: t.fromAccount } : null,
+  to: t.toAccount ? { kind: 'firefly', name: t.toAccount } : null,
+  amount: t.amount ?? '',
+  description: t.description ?? '',
+  category: t.category ?? '',
+  tags: parseTags(t.tags),
+  note: t.note ?? '',
+  currency: t.currency,
+});
+
+function tplSummary(t: ManualTxTemplate, isMobile: boolean): preact.JSX.Element {
+  const route = `${t.fromAccount ?? '?'} → ${t.toAccount ?? '?'}${t.amount ? ` · ${t.amount}` : ''}`;
+  return (
+    <span className={isMobile ? 'ak-autotag-head-text ak-autotag-head-text-m' : 'ak-autotag-head-text'}>
+      <span className="ak-autotag-head-to" dir="auto">{t.name}</span>
+      <span
+        dir="auto"
+        style={isMobile
+          ? { color: 'var(--color-muted)', whiteSpace: 'normal' }
+          : { flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 0 0 10px', color: 'var(--color-muted)' }}
+      >
+        {route}
+      </span>
+    </span>
+  );
+}
+
+function ManualTemplateCard({ template, currencies, categories, tags, isMobile, open, onToggle, onSaved, onDelete, onError }: {
+  template: ManualTxTemplate | null; // null = the always-open "New template" card
+  currencies: string[];
+  categories: string[];
+  tags: string[];
+  isMobile: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onSaved: () => Promise<void>;
+  onDelete: (t: ManualTxTemplate) => void;
+  onError: (msg: string | null) => void;
+}) {
+  const [d, setD] = useState<TplDraft>(() => (template ? tplDraftFrom(template) : EMPTY_TPL_DRAFT));
+  const [saving, setSaving] = useState(false);
+  const [categoryFocusValue, setCategoryFocusValue] = useState('');
+  const set = <K extends keyof TplDraft>(k: K, v: TplDraft[K]) => setD(prev => ({ ...prev, [k]: v }));
+
+  const fromName = autoTagAccountName(d.from);
+  const toName = autoTagAccountName(d.to);
+  const amountOk = !d.amount.trim() || (/^\d+(\.\d+)?$/.test(d.amount.trim()) && /[1-9]/.test(d.amount));
+  const canSave = !saving && !!d.name.trim() && amountOk;
+  const accountTypes = ['asset', 'liabilities'];
+
+  async function save() {
+    if (!canSave) return;
+    setSaving(true);
+    onError(null);
+    try {
+      const res = await fetch(template ? `/api/manual-tx-templates/${template.id}` : '/api/manual-tx-templates', {
+        method: template ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: d.name.trim(),
+          direction: d.direction,
+          fromAccount: fromName || null,
+          toAccount: toName || null,
+          amount: d.amount.trim() || null,
+          description: d.description.trim() || null,
+          category: d.category.trim() || null,
+          tags: d.tags,
+          note: d.note.trim() || null,
+          currency: d.currency,
+        }),
+      });
+      // Error bodies are text/plain (409 = name taken).
+      if (!res.ok) { onError(await res.text()); return; }
+      if (!template) setD(EMPTY_TPL_DRAFT);
+      await onSaved();
+    } catch (err) {
+      onError(String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const grid: preact.JSX.CSSProperties = {
+    display: 'grid',
+    gridTemplateColumns: isMobile ? AUTO_TAG_FIELD_GRID_MOBILE : AUTO_TAG_FIELD_GRID,
+    gap: '10px 12px',
+  };
+  const cell = (label: string, node: preact.JSX.Element, full?: boolean) => (
+    <div style={full ? { minWidth: 0, gridColumn: '1 / -1' } : { minWidth: 0 }}>
+      <label style={LABEL_STYLE}>{label}</label>
+      {node}
+    </div>
+  );
+  const account = (v: AccountFieldValue | null, on: (v: AccountFieldValue | null) => void, ph: string, restrict: boolean) => (
+    <FireflyAccountSelect value={v} onChange={on} placeholder={ph} allowCustom grouped showMappingTab={false}
+      types={restrict ? accountTypes : undefined} />
+  );
+
+  const form = (
+    <>
+      {template === null && <label style={{ ...LABEL_STYLE, marginBottom: 0 }}>New template</label>}
+      <div style={grid}>
+        {cell('Name', <Input value={d.name} dir="auto" placeholder="e.g. Tip"
+          onChange={(e: { target: { value: string } }) => set('name', e.target.value)} />, true)}
+        {cell('Type', (
+          <Select value={d.direction} onChange={(v: TplDirection) => set('direction', v)} style={{ width: '100%' }}
+            options={[
+              { value: 'withdrawal', label: 'Withdrawal' },
+              { value: 'deposit', label: 'Deposit' },
+              { value: 'transfer', label: 'Transfer' },
+            ]} />
+        ), true)}
+        {cell('From account', account(d.from, v => set('from', v), 'From account', d.direction !== 'deposit'))}
+        {cell('To account', account(d.to, v => set('to', v), 'To account', d.direction !== 'withdrawal'))}
+        {cell('Amount (optional)', (
+          <Input value={d.amount} inputMode="decimal" placeholder="0.000" style={{ fontFamily: 'var(--font-mono)' }}
+            status={amountOk ? undefined : 'error'}
+            onChange={(e: { target: { value: string } }) => set('amount', e.target.value)} />
+        ))}
+        {cell('Currency', (
+          <Select value={d.currency ?? undefined} allowClear showSearch placeholder="Account's currency"
+            onChange={(v: string | undefined) => set('currency', v ?? null)}
+            options={currencies.map(c => ({ value: c }))} style={{ width: '100%' }} />
+        ))}
+        {cell('Description', <Input value={d.description} dir="auto" placeholder="Defaults to name"
+          onChange={(e: { target: { value: string } }) => set('description', e.target.value)} />, true)}
+        {cell('Category', (
+          <AutoComplete value={d.category} options={categories.map(c => ({ value: c }))}
+            onChange={(v: string) => set('category', v)} placeholder="Category"
+            onFocus={() => setCategoryFocusValue(d.category)}
+            // Same on-focus short-circuit as AutoTagPane's categoryInput (#237 round 7).
+            filterOption={(input: string, option?: { value: string }) =>
+              input === categoryFocusValue || (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
+            style={{ width: '100%' }} />
+        ))}
+        {cell('Tags', (
+          <Select mode="tags" value={d.tags} options={tags.map(t => ({ value: t }))}
+            onChange={(v: string[]) => set('tags', v)} placeholder="Tags" style={{ width: '100%' }} tokenSeparators={[',']} />
+        ))}
+        {cell('Note', <Input.TextArea value={d.note} dir="auto" autoSize={{ minRows: 2, maxRows: 3 }}
+          onChange={(e: { target: { value: string } }) => set('note', e.target.value)} />, true)}
+      </div>
+      <div style={AUTO_TAG_ACTION_ROW_STYLE}>
+        <button onClick={() => void save()} disabled={!canSave} title={template ? 'Save' : 'Add'}
+          style={template
+            ? { ...AUTO_TAG_ICON_BTN_STYLE, opacity: canSave ? 1 : 0.5 }
+            : { ...AUTO_TAG_ICON_BTN_STYLE, width: AUTO_TAG_ACTION_WIDTH, gap: '4px', opacity: canSave ? 1 : 0.5, cursor: canSave ? 'pointer' : 'not-allowed' }}>
+          {template ? <CheckOutlined /> : <><PlusOutlined /> Add</>}
+        </button>
+        {template && (
+          <button onClick={() => onDelete(template)} title="Delete" style={AUTO_TAG_ICON_BTN_STYLE}>
+            <DeleteOutlined />
+          </button>
+        )}
+      </div>
+    </>
+  );
+
+  const cardStyle: preact.JSX.CSSProperties = {
+    ...(template ? AUTO_TAG_CARD_STYLE : AUTO_TAG_ADD_CARD_STYLE),
+    ...(isMobile ? { padding: '14px 12px' } : null),
+  };
+
+  return (
+    <div style={cardStyle}>
+      {template && (
+        // Header geometry copied from AutoTagRuleCard (negative margin = the
+        // card's padding so the hover/focus surface covers the card top).
+        <button
+          type="button"
+          className="ak-autotag-head"
+          aria-expanded={open}
+          onClick={onToggle}
+          style={{
+            margin: `-14px ${isMobile ? '-12px' : '-16px'} ${open ? '0' : '-14px'}`,
+            padding: isMobile ? '14px 12px' : '14px 16px',
+            borderRadius: open ? '7px 7px 0 0' : '7px',
+          }}
+        >
+          {tplSummary(template, isMobile)}
+          <span className="ak-autotag-chevron"><CollapseChevron open={open} /></span>
+        </button>
+      )}
+      {(template === null || open) && form}
+    </div>
+  );
+}
+
+function ManualTemplatesPane() {
+  const [templates, setTemplates] = useState<ManualTxTemplate[]>([]);
+  const [currencies, setCurrencies] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [openIds, setOpenIds] = useState<Set<number>>(() => new Set());
+  const [newKey, setNewKey] = useState(0); // remount the New card to clear it after an add
+  const isMobile = useIsMobile();
+  const fontSizePx = useFontSizePx();
+  const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
+  const fireflyCategories = useFireflyCategories();
+  const fireflyTags = useFireflyTags();
+  // antd-themed-confirm-dialog skill — Modal.useModal(), never static Modal.confirm.
+  const [modal, modalContextHolder] = Modal.useModal();
+
+  async function load() {
+    try {
+      const res = await fetch('/api/manual-tx-templates');
+      if (res.ok) setTemplates(await res.json());
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    void load();
+    // Failure (Firefly unconfigured/unreachable) just leaves the dropdown empty.
+    fetch('/api/firefly-currencies')
+      .then(async r => { if (r.ok) setCurrencies(((await r.json()) as { code: string }[]).map(c => c.code)); })
+      .catch(() => {});
+  }, []);
+
+  const toggleOpen = (id: number) => setOpenIds(prev => {
+    const next = new Set(prev);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+
+  function handleDelete(t: ManualTxTemplate) {
+    modal.confirm({
+      title: `Delete the template "${t.name}"?`,
+      content: 'Transactions already created from it are not affected.',
+      okText: 'Delete',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        const res = await fetch(`/api/manual-tx-templates/${t.id}`, { method: 'DELETE' });
+        if (!res.ok) { void notify.error(`Delete failed: ${await res.text()}`); return; }
+        await load();
+      },
+    });
+  }
+
+  const common = { currencies, categories: fireflyCategories, tags: fireflyTags, isMobile, onDelete: handleDelete, onError: setError };
+
+  return (
+    <ConfigProvider theme={theme}>
+      {modalContextHolder}
+      <div>
+        <label style={LABEL_STYLE}>Manual transaction templates</label>
+        <p style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '0 0 10px' }}>
+          Saved starting points for transactions you enter by hand (cash, no SMS). Pick one from the
+          arrow next to "Add Message" in Review or History; the form opens pre-filled and editable.
+          Date and time are not stored. Description defaults to the name when left blank.
+        </p>
+        {loading ? (
+          <p style={{ color: 'var(--color-muted)', fontSize: '0.8rem', margin: 0 }}>Loading…</p>
+        ) : (
+          <>
+            {templates.length === 0 && (
+              <p style={{ color: 'var(--color-muted)', fontSize: '0.8rem', margin: '0 0 12px' }}>No templates yet.</p>
+            )}
+            {templates.map(t => (
+              // key includes updatedAt so a save re-seeds the draft from the stored row.
+              <ManualTemplateCard key={`${t.id}:${t.updatedAt}`} {...common} template={t}
+                open={openIds.has(t.id)} onToggle={() => toggleOpen(t.id)} onSaved={load} />
+            ))}
+            <ManualTemplateCard key={`new${newKey}`} {...common} template={null} open
+              onToggle={() => {}} onSaved={async () => { setNewKey(k => k + 1); await load(); }} />
+          </>
+        )}
+        {error && <p dir="auto" style={{ color: '#c05040', fontSize: '0.75rem', margin: '8px 0 0' }}>{error}</p>}
       </div>
     </ConfigProvider>
   );
@@ -4364,6 +4754,7 @@ export function SettingsPopup({ onClose, prefill }: Props) {
       {activePane === 'auto-tag' && (
         <AutoTagPane prefill={prefill?.kind === 'auto-tag' ? prefill.detail : null} />
       )}
+      {activePane === 'manual-templates' && <ManualTemplatesPane />}
       {activePane === 'dynamic-tokens' && <DynamicTokensPane />}
       {activePane === 'currency-overrides' && <CurrencyOverridesPane />}
       {activePane === 'bulk-import' && <BulkImportPane />}

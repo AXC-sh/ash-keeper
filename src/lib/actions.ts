@@ -1,6 +1,6 @@
 import { eq, and, inArray } from 'drizzle-orm';
 import { db as defaultDb, type AppDb } from '../db/index.js';
-import { messages, messageTypes, cardAccounts, accountOverrides, settings, ignoreRules, banks, autoTagRules } from '../db/schema.js';
+import { messages, messageTypes, cardAccounts, accountOverrides, settings, ignoreRules, banks, autoTagRules, MANUAL_BANK_SLUG } from '../db/schema.js';
 import { classify, diagnosePattern, projectFields, type ExtractedFields, type PatternDiagnosis } from './classify.js';
 import {
   buildTransactionPayload,
@@ -135,12 +135,34 @@ type BuiltPayload = {
   parts: SplitPart[] | null;
 };
 
+// HDD-TODO #347 — a manual transaction (source 'manual_tx') has no type; its
+// own direction/description stand in for one. A blank-template type with no
+// static accounts, so its From/To come only from tier 0 (manualFrom/ToAccount).
+function manualTxType(msg: MessageRow) {
+  return {
+    name: msg.description || 'Manual transaction',
+    direction: msg.direction!,
+    descriptionTemplate: null,
+    useExternalId: false,
+    errorIfDuplicateHash: false,
+    fromAccount: null,
+    toAccount: null,
+    cardResolvesSide: 'none' as const,
+    fromAccountMappingId: null,
+    toAccountMappingId: null,
+  };
+}
+
 function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): BuiltPayload {
-  if (!msg.typeId) {
+  let type;
+  if (msg.typeId) {
+    type = db.select().from(messageTypes).where(eq(messageTypes.id, msg.typeId)).get();
+    if (!type) throw new Error(`messageType ${msg.typeId} not found`);
+  } else if (msg.source === 'manual_tx' && msg.direction) {
+    type = manualTxType(msg);
+  } else {
     throw new Error(`Message ${msg.id} has no typeId — cannot build Firefly payload`);
   }
-  const type = db.select().from(messageTypes).where(eq(messageTypes.id, msg.typeId)).get();
-  if (!type) throw new Error(`messageType ${msg.typeId} not found`);
 
   // HDD-TODO #177 — converged onto resolveMessageAccounts (the same path
   // attachResolvedFrom/attachResolvedTo use for Review/History display)
@@ -510,6 +532,9 @@ export interface EditableFields {
   // already shape-validated and stringified by the route; null = unsplit.
   // Fit against the row's total is checked here (assertSplitsFitRow).
   splits?: string | null;
+  // HDD-TODO #347 — a manual transaction's Firefly description (typed rows
+  // take theirs from the type's template; editing it there is a no-op).
+  description?: string | null;
 }
 
 export interface ManualAccountOverrideFields {
@@ -1019,7 +1044,8 @@ export async function retryFailedPosts(
 
   const result: RetryFailedPostsResult = { retried: 0, stillFailed: 0 };
   for (const row of failed) {
-    if (!row.typeId) { result.stillFailed++; continue; }
+    // A typeless row (other than a manual transaction) can't build a
+    // payload; attemptFireflyPost throws for it and the catch counts it.
     let attempt: FireflyPostAttempt;
     try {
       attempt = await attemptFireflyPost(row, db);
@@ -1129,7 +1155,8 @@ export function deleteBank(
 ): void {
   const { db } = deps;
   const existing = db.select({ slug: banks.slug }).from(banks).where(eq(banks.slug, slug)).get();
-  if (!existing) throw new BankNotFoundError(slug);
+  // HDD-TODO #347 — the reserved manual-transaction bank is not user-managed.
+  if (!existing || slug === MANUAL_BANK_SLUG) throw new BankNotFoundError(slug);
 
   const messageCount = db.select({ id: messages.id }).from(messages).where(eq(messages.bankSlug, slug)).all().length;
   if (messageCount > 0) throw new BankHasMessagesError(slug, messageCount);
@@ -1174,7 +1201,8 @@ export function renameBank(
 ) {
   const { db } = deps;
   const existing = db.select({ slug: banks.slug }).from(banks).where(eq(banks.slug, slug)).get();
-  if (!existing) throw new BankNotFoundError(slug);
+  // HDD-TODO #347 — the reserved manual-transaction bank is not user-managed.
+  if (!existing || slug === MANUAL_BANK_SLUG) throw new BankNotFoundError(slug);
 
   const [row] = db.update(banks).set({ displayName }).where(eq(banks.slug, slug)).returning().all();
   return row;

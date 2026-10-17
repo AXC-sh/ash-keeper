@@ -1,10 +1,10 @@
 import type { APIRoute } from 'astro';
-import { eq } from 'drizzle-orm';
+import { eq, ne } from 'drizzle-orm';
 import { db } from '../../db/index.js';
-import { banks } from '../../db/schema.js';
+import { banks, MANUAL_BANK_SLUG } from '../../db/schema.js';
 
 export const GET: APIRoute = () => {
-  const rows = db.select().from(banks).all();
+  const rows = db.select().from(banks).where(ne(banks.slug, MANUAL_BANK_SLUG)).all();
   return new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json' } });
 };
 

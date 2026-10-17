@@ -1,12 +1,12 @@
 import type { APIRoute } from 'astro';
-import { eq } from 'drizzle-orm';
+import { eq, ne } from 'drizzle-orm';
 import { db } from '../../../db/index.js';
-import { banks, settings } from '../../../db/schema.js';
+import { banks, settings, MANUAL_BANK_SLUG } from '../../../db/schema.js';
 import { buildTaskerProject } from '../../../lib/tasker-export.js';
 
 export const GET: APIRoute = ({ url }) => {
   const row = db.select().from(settings).where(eq(settings.id, 1)).get();
-  const bankRows = db.select().from(banks).all();
+  const bankRows = db.select().from(banks).where(ne(banks.slug, MANUAL_BANK_SLUG)).all();
 
   if (bankRows.length === 0) {
     return new Response('No banks configured — add at least one bank before generating a Tasker export', { status: 422 });

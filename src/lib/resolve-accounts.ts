@@ -483,8 +483,14 @@ export function attachResolvedFrom<T extends RowForResolution>(
   accountOverrides: AccountOverrideRow[],
 ): (T & { resolvedFrom: string | null; ingestResolvedFrom: string | null })[] {
   return rows.map((row) => {
+    // No type: no auto-tag rule can match it (ingest name null), and only
+    // tier 0 can resolve — which is where a manual transaction (HDD-TODO
+    // #347) keeps its From/To.
     if (row.typeCardResolvesSide === null) {
-      return { ...row, resolvedFrom: null, ingestResolvedFrom: null };
+      const resolvedFrom = hasManualOverride(row, 'from')
+        ? resolveMessageAccounts(row, cardMappings, accountOverrides).source
+        : null;
+      return { ...row, resolvedFrom, ingestResolvedFrom: null };
     }
     const { source } = resolveMessageAccounts(row, cardMappings, accountOverrides);
     // With no tier-0 override on this side, the two are identical by
@@ -514,8 +520,14 @@ export function attachResolvedTo<T extends RowForResolution>(
   accountOverrides: AccountOverrideRow[],
 ): (T & { resolvedTo: string | null; ingestResolvedTo: string | null })[] {
   return rows.map((row) => {
+    // No type: no auto-tag rule can match it (ingest name null), and only
+    // tier 0 can resolve — which is where a manual transaction (HDD-TODO
+    // #347) keeps its From/To.
     if (row.typeCardResolvesSide === null) {
-      return { ...row, resolvedTo: null, ingestResolvedTo: null };
+      const resolvedTo = hasManualOverride(row, 'to')
+        ? resolveMessageAccounts(row, cardMappings, accountOverrides).destination
+        : null;
+      return { ...row, resolvedTo, ingestResolvedTo: null };
     }
     const { destination } = resolveMessageAccounts(row, cardMappings, accountOverrides);
     // Same skip-when-it-cannot-differ shortcut as the from side.

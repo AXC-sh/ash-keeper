@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db as defaultDb, type AppDb } from '../db/index.js';
-import { banks, ignoreRules, messageTypes, messages } from '../db/schema.js';
+import { banks, ignoreRules, messageTypes, messages, MANUAL_BANK_SLUG } from '../db/schema.js';
 import { broadcastMessage } from './sse.js';
 import { classify, type IgnoreRuleRow, type MessageTypeRow } from './classify.js';
 import { applyAutoTagRules } from './auto-tag.js';
@@ -40,7 +40,8 @@ export async function ingest(
 
   // §7.1 step 2 — bank lookup (direct, not regex)
   const bank = db.select().from(banks).where(eq(banks.slug, payload.bank)).get();
-  if (!bank) {
+  // HDD-TODO #347 — the reserved manual-transaction bank never takes SMS.
+  if (!bank || bank.slug === MANUAL_BANK_SLUG) {
     throw new BankNotFoundError(payload.bank);
   }
 

@@ -7,6 +7,15 @@ export const banks = sqliteTable('banks', {
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
 });
 
+// HDD-TODO #347 — reserved banks row (created on first use by
+// createManualTransaction, src/lib/manual-tx.ts) that owns
+// every manual transaction, because messages.bank_slug is NOT NULL + FK. The
+// '_' fails POST /api/banks' slug regex, so no user bank can collide.
+// ponytail: every bank-listing site must filter it (GET /api/banks, Tasker
+// export, bulk import, ingest, rename/delete); a new one has to as well.
+// Upgrade path: a nullable messages.bank_slug, which needs a table rebuild.
+export const MANUAL_BANK_SLUG = '_manual';
+
 export const messageTypes = sqliteTable('message_types', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   bankSlug: text('bank_slug').notNull().references(() => banks.slug),
@@ -226,7 +235,11 @@ export const messages = sqliteTable('messages', {
   smsTs: text('sms_ts').notNull(),
   receivedAt: integer('received_at', { mode: 'number' }).notNull(),
   smsBody: text('sms_body').notNull(),
-  source: text('source', { enum: ['webhook', 'bulk_import', 'manual'] }).notNull(),
+  // 'manual' = a hand-typed SMS that still runs the parser (ManualMessageDialog).
+  // 'manual_tx' = HDD-TODO #347, a hand-entered transaction with no SMS at all:
+  // never classified, typeId null, smsBody '', bankSlug MANUAL_BANK_SLUG
+  // (src/lib/manual-tx.ts), and the fields below carry what a type would.
+  source: text('source', { enum: ['webhook', 'bulk_import', 'manual', 'manual_tx'] }).notNull(),
   importBatchId: integer('import_batch_id').references(() => importBatches.id),
   dedupKey: text('dedup_key').notNull(),
   // The ingest()-level payload ({bank, ts, sms, sender?}) exactly as
@@ -339,6 +352,11 @@ export const messages = sqliteTable('messages', {
   // not split. While set, the top-level category/tags above are ignored by
   // the payload builder — each part carries its own.
   splits: text('splits'),
+  // HDD-TODO #347 — set only on source='manual_tx' rows, which have no type
+  // to supply a Firefly direction or description template. null everywhere
+  // else; the payload builder reads the type's values for those rows.
+  direction: text('direction', { enum: ['withdrawal', 'deposit', 'transfer'] }),
+  description: text('description'),
   // Auto-tag rules — provenance for the two columns above. Non-null means "this
   // field's current value was written by an auto-tag rule, not by a human";
   // edit.ts/edit-posted.ts clear the matching one back to null the moment a
@@ -355,6 +373,28 @@ export const messages = sqliteTable('messages', {
   categoryAutoTaggedAt: integer('category_auto_tagged_at', { mode: 'number' }),
   tagsAutoTaggedAt: integer('tags_auto_tagged_at', { mode: 'number' }),
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
+});
+
+// HDD-TODO #347 — saved starting points for a manual transaction (cash with
+// no SMS). Pure form presets: nothing references this table, and a message
+// created from a template keeps no link back to it. No date/time column by
+// design — the form always opens at "now". currency null = use the asset
+// account's own currency; amount is a decimal string like messages.extractedAmount.
+export const manualTxTemplates = sqliteTable('manual_tx_templates', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull().unique(),
+  direction: text('direction', { enum: ['withdrawal', 'deposit', 'transfer'] }).notNull(),
+  fromAccount: text('from_account'),
+  toAccount: text('to_account'),
+  amount: text('amount'),
+  description: text('description'),
+  category: text('category'),
+  // JSON string array, same convention as messages.tags.
+  tags: text('tags'),
+  note: text('note'),
+  currency: text('currency'),
+  createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
 });
 
 export const settings = sqliteTable('settings', {

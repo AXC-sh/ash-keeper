@@ -1,9 +1,10 @@
+import { useStickyOffset } from './useStickyOffset.js';
 import { useState, useCallback, useMemo, useEffect, useRef } from 'preact/hooks';
 import { ConfigProvider, Table, Tag, Empty, Tooltip, Button, Modal, Drawer, Input, DatePicker, TimePicker, Dropdown, AutoComplete, Select, Checkbox } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import {
-  ReloadOutlined, PlusOutlined, EditOutlined, DeleteOutlined,
+  ReloadOutlined, EditOutlined, DeleteOutlined,
   LoadingOutlined, MoreOutlined, BugOutlined,
   RollbackOutlined, ThunderboltOutlined, TagsOutlined,
 } from '@ant-design/icons';
@@ -28,7 +29,8 @@ import { CategoryTagBadges, parseTags } from './CategoryTagBadges.jsx';
 import { SplitEditor, EditDialogFooter, SwapRegion } from './SplitEditor.jsx';
 import { checkDraftSplit, seedSplit, splitsPayload, draftSplitsFromJson, type DraftSplitPart } from './split-amounts.js';
 import { DiagnoseMatchModal } from './DiagnoseMatchModal.jsx';
-import { ManualMessageDialog } from './ManualMessageDialog.jsx';
+import { AddMessageButton } from './AddMessageButton.jsx';
+import { typeColumnLabel, isManualTxRow } from '../lib/manual-row.js';
 import { MobileCardList } from './MobileCardList.jsx';
 import { useIsMobile } from './useIsMobile.js';
 import { useSwipeToClose } from './useSwipeToClose.js';
@@ -130,6 +132,8 @@ interface Message {
   // transaction — see ReviewTable.tsx's identical field for the full
   // rationale.
   customNote: string | null;
+  // HDD-TODO #347 — Firefly description; only editable on manual_tx rows.
+  description: string | null;
   // HDD-TODO #229 — see ReviewTable.tsx's identical fields.
   category: string | null;
   tags: string | null;
@@ -171,6 +175,7 @@ interface EditDraft {
   extractedDate: string;
   extractedTime: string;
   customNote: string;
+  description: string; // HDD-TODO #347 — manual_tx rows only
   category: string;
   // HDD-TODO #229 — see ReviewTable.tsx's identical field.
   tags: string[];
@@ -196,6 +201,7 @@ const EDIT_FIELD_LABEL: Record<keyof EditDraft, string> = {
   extractedDate: 'Date',
   extractedTime: 'Time',
   customNote: 'Note',
+  description: 'Description',
   category: 'Category',
   tags: 'Tags',
 };
@@ -220,6 +226,7 @@ function draftFromMessage(msg: Message): EditDraft {
     extractedDate: msg.extractedDate ?? '',
     extractedTime: msg.extractedTime ?? '',
     customNote: msg.customNote ?? '',
+    description: msg.description ?? '',
     category: msg.category ?? '',
     tags: msg.tags ? (JSON.parse(msg.tags) as string[]) : [],
   };
@@ -305,7 +312,6 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
   const [apiCallTarget, setApiCallTarget] = useState<Message | null>(null);
   const [smsModalTarget, setSmsModalTarget] = useState<Message | null>(null);
   const [diagnoseTarget, setDiagnoseTarget] = useState<Message | null>(null);
-  const [manualOpen, setManualOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Message | null>(null);
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
   const [editSaving, setEditSaving] = useState(false);
@@ -342,28 +348,8 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
   const [autoTagTargets, setAutoTagTargets] = useState<Message[] | null>(null);
   const isMobile = useIsMobile();
   const [tablePageSize, setTablePageSize] = useTablePageSize();
-  // Pinned stack above the table header: navbar + banner + heading row. Measured,
-  // not hardcoded (banner appears/disappears, nav height follows the font-size slider).
   const headingRef = useRef<HTMLDivElement>(null);
-  const [stickyOffset, setStickyOffset] = useState(0);
-  useEffect(() => {
-    const nav = document.querySelector('header');
-    const banner = document.getElementById('ak-sticky-banner');
-    const heading = headingRef.current;
-    if (!nav || !heading) return;
-    const root = document.documentElement.style;
-    const measure = () => {
-      const navH = nav.getBoundingClientRect().height;
-      const bannerH = banner?.getBoundingClientRect().height ?? 0;
-      root.setProperty('--ak-sticky-nav-h', `${navH}px`);
-      root.setProperty('--ak-sticky-banner-h', `${bannerH}px`);
-      setStickyOffset(navH + bannerH + heading.getBoundingClientRect().height);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    [nav, banner, heading].forEach((el) => el && ro.observe(el));
-    return () => ro.disconnect();
-  }, []);
+  const stickyOffset = useStickyOffset(headingRef);
   const closeEditDrawer = useCallback(() => { setEditTarget(null); setEditDraft(null); setEditFocusField(null); }, []);
   const swipeScopeClass = useSwipeToClose(isMobile && editTarget !== null, closeEditDrawer);
   const accountTypeLookup = useFireflyAccountLookup();
@@ -481,8 +467,11 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
       };
       for (const key of Object.keys(editDraft) as (keyof EditDraft)[]) {
         if (key === 'manualFrom' || key === 'manualTo' || key === 'tags') continue;
+        if (key === 'description') continue; // sent below, manual rows only
         body[key] = editDraft[key].trim() || null;
       }
+      // HDD-TODO #347 — a manual transaction's description is required; never blank it.
+      if (isManualTxRow(editTarget) && editDraft.description.trim()) body.description = editDraft.description.trim();
       body.splits = editSplits ? splitsPayload(editSplits) : null;
       const res = await fetch(`/api/messages/${editTarget.id}/edit-posted`, {
         method: 'POST',
@@ -574,7 +563,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
   // Filter list must match what the column actually renders (typeName,
   // falling back to bankSlug) — see HDD-TODO #156. Filtering on bankSlug
   // alone only ever offered bank names, never real message types.
-  const typeFilters = [...new Set(rows.map((m) => m.typeName ?? m.bankSlug))]
+  const typeFilters = [...new Set(rows.map(typeColumnLabel))]
     .sort()
     .map((label) => ({ text: label, value: label }));
 
@@ -707,12 +696,16 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
       onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       sorter: (a, b) => a.bankSlug.localeCompare(b.bankSlug),
       filters: typeFilters,
-      onFilter: (value, msg) => (msg.typeName ?? msg.bankSlug) === value,
+      onFilter: (value, msg) => typeColumnLabel(msg) === value,
       // HDD-TODO #83 — MANUAL Tag moved to SmsBodyModal's Source KVP card.
       render: (_, msg) => (
         <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.3 }}>
-          <span>{msg.typeName ?? msg.bankSlug}</span>
+          <span>{typeColumnLabel(msg)}</span>
           {msg.typeName && <span style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}>{msg.bankSlug}</span>}
+          {/* HDD-TODO #347 — a manual row has no SMS, so its description is the only identifying text. */}
+          {isManualTxRow(msg) && msg.description && (
+            <span dir="auto" style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}>{msg.description}</span>
+          )}
         </span>
       ),
     },
@@ -850,7 +843,8 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
           <span style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
             {/* HDD-TODO — merged in from the removed standalone View SMS
                 column; leftmost control in the Actions group. */}
-            <ViewSmsButton onClick={() => setSmsModalTarget(msg)} />
+            {/* HDD-TODO #347 — a manual transaction has no SMS to view. */}
+            {!isManualTxRow(msg) && <ViewSmsButton onClick={() => setSmsModalTarget(msg)} />}
             {/* HDD-TODO #339 — a split row opens the popup on its Split tab.
                 Deleted rows can never be auto-tagged, so no button there. */}
             {msg.status !== 'deleted' && (
@@ -892,7 +886,8 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
                   // buttons (Delete was already mobile-only-menu'd by #209);
                   // both now live in the ⋮ menu on every viewport instead.
                   ...(canEditPosted ? [{ key: 'edit', label: 'Edit the posted transaction', icon: <EditOutlined /> }] : []),
-                  { key: 'diagnose', label: 'Diagnose match', icon: <BugOutlined /> },
+                  // #347 — nothing to diagnose on a row that never went through the parser.
+                  ...(isManualTxRow(msg) ? [] : [{ key: 'diagnose', label: 'Diagnose match', icon: <BugOutlined /> }]),
                   // HDD-TODO #209 — mobile-only View SMS menu item removed
                   // (coordinator decision): ViewSmsButton now
                   // renders unconditionally as the leftmost Actions control
@@ -1098,6 +1093,13 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
               showMappingTab
               bankSlug={editTarget?.bankSlug}
             />
+          ) : key === 'description' ? (
+            <Input
+              value={editDraft.description}
+              dir="auto"
+              onChange={(e: { target: { value: string } }) =>
+                setEditDraft(d => d && { ...d, description: e.target.value })}
+            />
           ) : key === 'customNote' ? (
             // Free-text note posted to Firefly's `notes` field — mirrors
             // ReviewTable.tsx's identical branch (Input.TextArea instead
@@ -1162,7 +1164,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
 
   const editFormBody = editDraft && (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: isMobile ? 0 : '8px' }}>
-      {(Object.keys(EDIT_FIELD_LABEL) as (keyof EditDraft)[]).filter((key) => key !== 'category' && key !== 'tags').map((key) => renderEditField(key))}
+      {(Object.keys(EDIT_FIELD_LABEL) as (keyof EditDraft)[]).filter((key) => key !== 'category' && key !== 'tags' && (key !== 'description' || (editTarget !== null && isManualTxRow(editTarget)))).map((key) => renderEditField(key))}
       {/* HDD-TODO #330 — Category/Tags <-> split editor: one height-animated region. */}
       <SwapRegion swapKey={editSplits ? 'split' : 'single'}>
         {editSplits ? (
@@ -1207,9 +1209,6 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
   return (
     <ConfigProvider theme={theme} renderEmpty={renderEmpty}>
       {modalContextHolder}
-      {manualOpen && (
-        <ManualMessageDialog onClose={() => { setManualOpen(false); void refresh(); }} />
-      )}
       <div
         ref={headingRef}
         class="ak-sticky-heading"
@@ -1258,9 +1257,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
               </Button>
             </>
           )}
-          <Button icon={<PlusOutlined />} onClick={() => setManualOpen(true)} style={{ flexShrink: 0 }}>
-            Add Message
-          </Button>
+          <AddMessageButton onChanged={() => void refresh()} style={{ flexShrink: 0 }} />
         </div>
       </div>
       {isMobile ? (

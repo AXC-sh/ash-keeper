@@ -135,6 +135,7 @@ const SOURCE_LABEL: Record<string, string> = {
   webhook: 'Webhook',
   bulk_import: 'Bulk import',
   manual: 'Manual entry',
+  manual_tx: 'Manual transaction', // HDD-TODO #347
 };
 
 // Falls back to the raw value itself for anything not in the map above,

@@ -1,11 +1,11 @@
 import AdmZip from 'adm-zip';
 import { createHash } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, ne } from 'drizzle-orm';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
 import { db as defaultDb, type AppDb } from '../db/index.js';
-import { banks, messages, messageTypes, ignoreRules, importBatches } from '../db/schema.js';
+import { banks, messages, messageTypes, ignoreRules, importBatches, MANUAL_BANK_SLUG } from '../db/schema.js';
 import { classify } from './classify.js';
 import { isLiveDuplicate } from './dedup.js';
 
@@ -54,7 +54,7 @@ export function processBulkImport(
   if (!entry) throw new Error('messages.ndjson not found in archive');
   const ndjson = entry.getData().toString('utf8');
 
-  const allBanks = db.select().from(banks).all();
+  const allBanks = db.select().from(banks).where(ne(banks.slug, MANUAL_BANK_SLUG)).all();
 
   // Load ignore rules and message types per bank for preview classification
   const rulesMap: Record<string, Array<{ pattern: string }>> = {};

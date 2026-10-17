@@ -568,3 +568,38 @@ export async function listTags(url: string, token: string): Promise<string[]> {
   }
   return (data.data ?? []).map((t) => t.attributes.tag);
 }
+
+export interface FireflyCurrency {
+  code: string;
+  name: string;
+  symbol: string;
+  decimalPlaces: number;
+}
+
+// HDD-TODO #347 — backs the manual-transaction currency dropdown. Enabled
+// currencies only (a disabled one can't be used in a transaction). Same
+// JSON:API unwrap shape as listAccounts above.
+export async function listCurrencies(url: string, token: string): Promise<FireflyCurrency[]> {
+  const res = await fetch(`${url}/api/v1/currencies?limit=1000`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    redirect: 'manual',
+  });
+  const body = await res.text().catch(() => '');
+  if (!res.ok) {
+    throw new FireflyConnectionError(res.status, `Firefly currency list failed: ${res.status} ${res.statusText}`);
+  }
+  let data: { data?: Array<{ attributes: { code: string; name: string; symbol: string; decimal_places: number; enabled: boolean } }> };
+  try {
+    data = JSON.parse(body);
+  } catch {
+    throw new FireflyConnectionError(res.status, 'Firefly currency list response was not valid JSON');
+  }
+  return (data.data ?? [])
+    .filter((c) => c.attributes.enabled)
+    .map((c) => ({
+      code: c.attributes.code,
+      name: c.attributes.name,
+      symbol: c.attributes.symbol,
+      decimalPlaces: c.attributes.decimal_places,
+    }));
+}

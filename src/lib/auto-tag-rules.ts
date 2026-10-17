@@ -24,7 +24,7 @@ export type RuleNormalizeResult<T> = { error: string } | T;
 // Trim each tag, drop empties, dedupe preserving first-occurrence order,
 // then [] -> null (the "empty is null" convention this table shares with
 // messages.tags).
-function normalizeTags(value: unknown): { error: string } | { tags: string | null } {
+export function normalizeTags(value: unknown): { error: string } | { tags: string | null } {
   if (value === null || value === undefined) return { tags: null };
   if (!Array.isArray(value) || !value.every((t) => typeof t === 'string')) {
     return { error: 'tags must be an array of strings or null' };
@@ -40,7 +40,7 @@ function normalizeTags(value: unknown): { error: string } | { tags: string | nul
   return { tags: out.length > 0 ? JSON.stringify(out) : null };
 }
 
-function normalizeCategory(value: unknown): { error: string } | { category: string | null } {
+export function normalizeCategory(value: unknown): { error: string } | { category: string | null } {
   if (value === null || value === undefined) return { category: null };
   if (typeof value !== 'string') return { error: 'category must be a string or null' };
   const trimmed = value.trim();

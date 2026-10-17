@@ -26,6 +26,8 @@ const STRING_EDITABLE_KEYS = [
   // HDD-TODO #229 — Firefly category_name, plain string, same shape as
   // customNote above.
   'category',
+  // HDD-TODO #347 — manual transactions only (see EditableFields).
+  'description',
 ] as const;
 
 // HDD-TODO #193 — a live card_accounts reference, validated as an

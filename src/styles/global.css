@@ -212,7 +212,7 @@ input[type="checkbox"] {
    Latin fallback (SmsBodyModal, SmsBodyWell, TypeBuilder's raw-sample
    textarea) — --font-arabic still goes first for all of them. */
 :root {
-  --font-arabic: 'Kawkab Mono', monospace;
+  --font-arabic: 'Noto Kufi Arabic', sans-serif;
   --font-arabic-fallback: 'Noto Sans Arabic', sans-serif;
   /* Single source for the toast host's side clearance — .ak-notification-host
      reads this for both `left` and `right` so they can never drift apart
@@ -446,11 +446,11 @@ input[type="checkbox"] {
    its 2px padding visually clashed with the Tag's own semantic color
    underneath. Gets its own hover/active rule below instead, which lifts/
    brightens the Tag itself rather than painting over it. */
-button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.ak-account-cell-override-btn):not(.ak-currency-cell-override-btn):not(.ak-account-select-trigger):not(.ak-status-pill-btn):not(:disabled):hover {
+button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.ak-account-cell-override-btn):not(.ak-currency-cell-override-btn):not(.ak-account-select-trigger):not(.ak-status-pill-btn):not(.ak-autotag-head):not(:disabled):hover {
   background-color: var(--color-text) !important;
   color: var(--color-surface) !important;
 }
-button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.ak-account-cell-override-btn):not(.ak-currency-cell-override-btn):not(.ak-account-select-trigger):not(.ak-status-pill-btn):not(:disabled):active {
+button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.ak-account-cell-override-btn):not(.ak-currency-cell-override-btn):not(.ak-account-select-trigger):not(.ak-status-pill-btn):not(.ak-autotag-head):not(:disabled):active {
   background-color: #9c5610 !important;
   color: #ffffff !important;
   transform: var(--ak-press-transform);
@@ -524,9 +524,61 @@ button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.a
   box-shadow: inset 0 0 0 2px var(--color-ember);
   border-color: var(--color-ember);
 }
-button:not(.ant-btn):focus-visible {
+button:not(.ant-btn):not(.ak-autotag-head):focus-visible {
   outline: 2px solid var(--color-ember);
   outline-offset: 2px;
+}
+/* HDD-TODO #344 — auto-tag rule accordion header. A large surface, so Hover
+   steps the card's glass fill up one notch instead of inverting (excluded
+   from the blanket invert rule above). Focus is an inset ember ring: the
+   header sits in the scrollable Settings pane, which clips outline-offset
+   rings (focus-ring-clipped-in-scroll-container). Idle values live here, not
+   inline, so :hover isn't blocked (inline-style-blocks-css-pseudo-state). */
+.ak-autotag-head {
+  display: flex; align-items: center; gap: 8px;
+  text-align: start; cursor: pointer;
+  background: transparent; border: 0; color: var(--color-text);
+  font: inherit; font-size: 0.85rem;
+  transition: background-color 120ms ease;
+}
+.ak-autotag-head:hover { background: rgba(255, 255, 255, 0.05); }
+.ak-autotag-head:active { background: rgba(255, 255, 255, 0.08); }
+.ak-autotag-head:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-ember);
+}
+.ak-autotag-head-text {
+  display: flex; align-items: center;
+  flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
+}
+.ak-autotag-pills { display: flex; flex: none; }
+/* Mobile two-line header: the card's own 8px gap between line 1 and 2; pills
+   wrap (row-gap 4px = 2 x antd's 2px selection-item block margin). The
+   button's align-items flips to flex-start so the chevron sits on line 1. */
+.ak-autotag-head-text-m { flex-direction: column; align-items: stretch; gap: 8px; }
+.ak-autotag-pills-wrap { flex-wrap: wrap; row-gap: 4px; white-space: normal; }
+.ak-autotag-head:has(.ak-autotag-head-text-m) { align-items: flex-start; }
+.ak-autotag-chevron { flex: none; display: flex; align-items: center; height: 1lh; }
+.ak-autotag-head-to {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+/* HDD-TODO #344 — read-only twin of antd's Select mode="tags" selection item
+   (antd 6.5.0 select/style/select-input-multiple.js + token.js, tokens from
+   theme.getDesignToken(buildAmoledTheme(16, fs)) with darkAlgorithm):
+   background colorFillSecondary rgba(255,255,255,0.12); radius
+   borderRadiusSM 4px; height multipleItemHeight min(controlHeight 32 -
+   2*paddingXXS 4, 32 - 2*lineWidth 1) = 24px, line-height 24 - 2 = 22px;
+   1px transparent border; inline padding 8px (paddingXS start; paddingXXS 4
+   end + 4 content margin end); trailing margin 2*floor(paddingXXS/2) = 4px.
+   Font-size is the field's token fontSize = root px - 2 (useFontSize.ts's
+   documented offset; antd's token is that value, so both track the slider). */
+.ak-autotag-pill {
+  display: inline-block; vertical-align: middle;
+  height: 24px; line-height: 22px; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12); color: var(--color-text);
+  padding-inline: 8px; margin-inline-end: 4px;
+  font-size: calc(var(--font-size-root, 18px) - 2px); white-space: nowrap;
 }
 button:not(.ant-btn):disabled {
   cursor: not-allowed;
@@ -1097,8 +1149,8 @@ textarea:disabled::placeholder,
   color: #5a5550;
 }
 
-/* History: pin banner + heading row under the fixed navbar (desktop/tablet
-   only). The vars are measured and published by HistoryTable (ResizeObserver),
+/* History + Review: pin banner + heading row under the fixed navbar (desktop/tablet
+   only). The vars are measured and published by useStickyOffset (ResizeObserver),
    never hardcoded: the banner comes and goes, the nav height follows the
    font-size slider. Opaque --color-bg so rows scrolling underneath don't show. */
 @media (min-width: 640px) {
@@ -1116,7 +1168,7 @@ textarea:disabled::placeholder,
   }
 }
 
-/* History sticky header: headerBg is translucent (rgba(19,17,16,0.4), see
+/* History + Review sticky header: headerBg is translucent (rgba(19,17,16,0.4), see
    antd-theme.ts), so row text showed through once stuck. Same fill layered over
    an opaque base: looks the same, hides what scrolls underneath. */
 .ant-table-sticky-holder .ant-table-thead > tr > th {
@@ -1127,7 +1179,7 @@ textarea:disabled::placeholder,
 }
 
 /* The wrapper's top border scrolls away; the sticky header carries it instead
-   (wrapper's own border-top is off in HistoryTable), so the stuck header keeps
+   (wrapper's own border-top is off in HistoryTable/ReviewTable), so the stuck header keeps
    the table's top edge and rounded corners. */
 .ant-table-sticky-holder {
   border-top: 1px solid var(--color-border);
