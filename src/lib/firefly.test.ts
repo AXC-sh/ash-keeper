@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   buildTransactionPayload, normalizeFireflyUrl, normalizeExtractedDate, normalizeExtractedCurrency,
   updateTransaction, deleteTransaction, FireflyPostError, withExplicitClears,
+  postTransaction, testConnection, listAccounts, fireflyErrorDetail, fireflyStatusHeader, FireflyConnectionError,
 } from './firefly.js';
 
 describe('buildTransactionPayload', () => {
@@ -660,5 +661,71 @@ describe('withExplicitClears (HDD-TODO #331 — PUT only)', () => {
   it('the builder itself (POST shape) still omits empties', () => {
     const tx = buildTransactionPayload({ ...msg, tags: [], category: '', customNote: '' }, type, 'A', 'B').transactions[0];
     expect('tags' in tx || 'category_name' in tx || 'notes' in tx).toBe(false);
+  });
+});
+
+describe('Firefly error messages carry Firefly\'s own text (HDD-TODO #359)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (status: number, body: string) =>
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status, statusText: 'X', text: async () => body }));
+  const post = () => postTransaction('http://firefly.lan', 'tok', { transactions: [] });
+
+  it('401 JSON: appends the message', async () => {
+    reply(401, '{"message":"Unauthenticated.","exception":"AuthenticationException"}');
+    await expect(post()).rejects.toMatchObject({ status: 401, message: 'Firefly POST failed (401): Unauthenticated.' });
+  });
+
+  it('422: appends message plus the errors object', async () => {
+    reply(422, JSON.stringify({
+      message: 'The given data was invalid.',
+      errors: { 'transactions.0.destination_name': ['Bad name.', 'Too long.'], 'transactions.0.amount': ['Required.'] },
+    }));
+    await expect(post()).rejects.toMatchObject({
+      message: 'Firefly POST failed (422): The given data was invalid. '
+        + '(transactions.0.destination_name: Bad name. Too long.; transactions.0.amount: Required.)',
+    });
+  });
+
+  it('non-JSON and empty bodies fall back to the status-only text', async () => {
+    reply(502, '<html>Bad gateway</html>');
+    await expect(post()).rejects.toMatchObject({ message: 'Firefly POST failed (502)' });
+    reply(500, '');
+    await expect(post()).rejects.toMatchObject({ message: 'Firefly POST failed (500)' });
+  });
+
+  it('truncates a very long detail', () => {
+    const d = fireflyErrorDetail(JSON.stringify({ message: 'x'.repeat(1000) }));
+    expect(d.length).toBe(300);
+    expect(d.endsWith('…')).toBe(true);
+  });
+
+  it('network throw becomes "Firefly unreachable: <cause>" with status 0', async () => {
+    const err = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(err));
+    await expect(post()).rejects.toMatchObject({ status: 0, message: 'Firefly unreachable: ECONNREFUSED' });
+    await expect(deleteTransaction('http://firefly.lan', 'tok', '1')).rejects.toBeInstanceOf(FireflyPostError);
+    await expect(testConnection('http://firefly.lan', 'tok')).rejects.toMatchObject({
+      status: 0, message: 'Firefly unreachable: ECONNREFUSED',
+    });
+    await expect(listAccounts('http://firefly.lan', 'tok')).rejects.toBeInstanceOf(FireflyConnectionError);
+  });
+
+  it('GET, DELETE, connection test and list calls append the message too', async () => {
+    reply(401, '{"message":"Unauthenticated."}');
+    await expect(deleteTransaction('http://firefly.lan', 'tok', '1')).rejects.toMatchObject({
+      message: 'Firefly DELETE failed (401): Unauthenticated.',
+    });
+    await expect(testConnection('http://firefly.lan', 'tok')).rejects.toMatchObject({
+      message: 'Firefly connection failed: 401 X: Unauthenticated.',
+    });
+    await expect(listAccounts('http://firefly.lan', 'tok')).rejects.toMatchObject({
+      message: 'Firefly account list failed: 401 X: Unauthenticated.',
+    });
+  });
+
+  it('fireflyStatusHeader reports the status for Firefly errors only', () => {
+    expect(fireflyStatusHeader(new FireflyPostError(401, 'm'))).toEqual({ 'X-Firefly-Status': '401' });
+    expect(fireflyStatusHeader(new FireflyConnectionError(0, 'm'))).toEqual({ 'X-Firefly-Status': '0' });
+    expect(fireflyStatusHeader(new Error('x'))).toEqual({});
   });
 });

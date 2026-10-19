@@ -4,6 +4,7 @@ import { ConfigProvider, Table, Button, Tag, Empty, Tooltip, Popover, Popconfirm
 import dayjs, { type Dayjs } from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import { notify } from './notify.js';
+import { withFireflyAuthAction } from '../lib/firefly-auth.js';
 import {
   LoadingOutlined, GlobalOutlined, WarningOutlined, EditOutlined, RetweetOutlined,
   DeleteOutlined, MoreOutlined, FireFilled, ReloadOutlined,
@@ -665,9 +666,9 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
         // itself, which is just the plain-text error from the approve
         // endpoint.
         const updated = nextRows.find(r => r.id === id);
-        void notify.error(`Approve failed: ${errorText}`, {
+        void notify.error(`Approve failed: ${errorText}`, withFireflyAuthAction(res, {
           onClick: updated && hasApiCallData(updated) ? () => setApiCallTarget(updated) : undefined,
-        });
+        }));
       }
     } finally {
       setLoadingAction(null);
@@ -707,7 +708,8 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       const { sent, failed, skipped } = await res.json();
       const parts = [`${sent} sent`, `${failed} failed`];
       if (skipped > 0) parts.push(`${skipped} skipped (missing base amount)`);
-      void notify.info(parts.join(', '));
+      // X-Firefly-Status is set on the 200 when any post failed.
+      void notify.info(parts.join(', '), withFireflyAuthAction(res));
       setSelectedRowKeys([]);
       await refresh();
     } finally {

@@ -18,6 +18,9 @@ export const POST: APIRoute = async ({ request }) => {
   const result = await bulkApproveMessages(undefined, ids);
   return new Response(JSON.stringify(result), {
     status: 200,
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(result.fireflyStatus !== undefined ? { 'X-Firefly-Status': String(result.fireflyStatus) } : {}),
+    },
   });
 };

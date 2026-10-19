@@ -61,7 +61,13 @@ export class MissingBaseAmountError extends Error {
 // is already updated to post_failed with the real diagnostic before this is
 // thrown, so callers (the API route) should surface .message to the human
 // rather than treating this as an unexpected server error.
-export class FireflyPostFailedError extends Error {}
+export class FireflyPostFailedError extends Error {
+  // HDD-TODO #359 — HTTP status Firefly returned (0 = unreachable), null when
+  // the failure never involved Firefly. Surfaced as X-Firefly-Status.
+  constructor(message: string, public readonly fireflyStatus: number | null = null) {
+    super(message);
+  }
+}
 
 // §7.7/§10.1 — Approve is disabled on any row whose currency differs from
 // the account's base currency until computed_base_amount is resolved, by
@@ -102,10 +108,10 @@ type MessageRow = typeof messages.$inferSelect;
 // failing) — failureFields() then leaves the stored request/response alone.
 type FireflyPostAttempt =
   | { ok: true; transactionId: string; requestPayload: string; responseStatus: number; responseBody: string; splits: string | null }
-  | { ok: false; message: string; requestPayload: string | null; responseStatus: number | null; responseBody: string | null };
+  | { ok: false; message: string; requestPayload: string | null; responseStatus: number | null; responseBody: string | null; fireflyStatus: number | null };
 
-const notSent = (message: string): FireflyPostAttempt =>
-  ({ ok: false, message, requestPayload: null, responseStatus: null, responseBody: null });
+const notSent = (message: string, fireflyStatus: number | null = null): FireflyPostAttempt =>
+  ({ ok: false, message, requestPayload: null, responseStatus: null, responseBody: null, fireflyStatus });
 
 // Columns a failed attempt writes. A failure that never reached Firefly
 // keeps the last real request/response for the API-call modal.
@@ -270,8 +276,10 @@ async function runFireflyCall(
       ok: false,
       message: err instanceof FireflyPostError ? err.message : String(err),
       requestPayload,
-      responseStatus: err instanceof FireflyPostError ? err.status : null,
+      // status 0 = fetch threw (no HTTP response): store null as before.
+      responseStatus: err instanceof FireflyPostError ? err.status || null : null,
       responseBody: err instanceof FireflyPostError ? err.responseBody : null,
+      fireflyStatus: err instanceof FireflyPostError ? err.status : null,
     };
   }
 }
@@ -322,7 +330,10 @@ async function attemptFireflyEdit(msg: MessageRow, db: AppDb): Promise<FireflyPo
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.i - b.i)
       .map((j) => j.journalId);
   } catch (err) {
-    return notSent(`Could not read Firefly transaction ${msg.fireflyTransactionId} before editing it: ${err instanceof Error ? err.message : String(err)}`);
+    return notSent(
+      `Could not read Firefly transaction ${msg.fireflyTransactionId} before editing it: ${err instanceof Error ? err.message : String(err)}`,
+      err instanceof FireflyPostError ? err.status : null,
+    );
   }
 
   // HDD-TODO #331 — send empty tags/category/notes explicitly so a value
@@ -398,7 +409,7 @@ export async function approveMessage(
       .where(eq(messages.id, id))
       .run();
     broadcastMessage({ type: 'message:update', id, status: 'post_failed' });
-    throw new FireflyPostFailedError(attempt.message);
+    throw new FireflyPostFailedError(attempt.message, attempt.fireflyStatus);
   }
 }
 
@@ -649,6 +660,9 @@ export function editMessage(
 
 export interface EditPostedResult {
   status: 'approved' | 'edit_failed';
+  // HDD-TODO #359 — set on edit_failed when Firefly answered (or, 0, could not
+  // be reached); absent otherwise. Becomes the X-Firefly-Status header.
+  fireflyStatus?: number;
 }
 
 // HDD-TODO #157 — corrects an already-posted ('approved' or 'edit_failed')
@@ -748,7 +762,7 @@ export async function editPostedMessage(
     .where(eq(messages.id, id))
     .run();
   broadcastMessage({ type: 'message:update', id, status: 'edit_failed' });
-  return { status: 'edit_failed' };
+  return attempt.fireflyStatus === null ? { status: 'edit_failed' } : { status: 'edit_failed', fireflyStatus: attempt.fireflyStatus };
 }
 
 export type ApplyPostedOutcome =
@@ -764,6 +778,9 @@ export interface ApplyPostedResult {
   // outcomes that don't re-push.
   accountChanges: AccountChange[];
   error?: string;
+  // HDD-TODO #359 — Firefly's HTTP status (0 = unreachable) for a 'failed'
+  // outcome that came from Firefly.
+  fireflyStatus?: number;
 }
 
 export interface AccountChange {
@@ -857,7 +874,7 @@ export async function applyAutoTagRulesToPosted(
 
     try {
       const now = Date.now();
-      const { status } = await editPostedMessage(id, {
+      const { status, fireflyStatus } = await editPostedMessage(id, {
         ...(match.categorySet ? { category: match.category, categoryAutoTaggedAt: now } : {}),
         ...(match.tagsSet ? { tags: JSON.stringify(match.tags), tagsAutoTaggedAt: now } : {}),
       }, { db });
@@ -865,7 +882,7 @@ export async function applyAutoTagRulesToPosted(
         results.push({ ...values, outcome: 'applied' });
       } else {
         const row = db.select({ error: messages.fireflyPostError }).from(messages).where(eq(messages.id, id)).get();
-        results.push({ ...values, outcome: 'failed', error: row?.error ?? 'Firefly edit failed' });
+        results.push({ ...values, outcome: 'failed', error: row?.error ?? 'Firefly edit failed', ...(fireflyStatus !== undefined ? { fireflyStatus } : {}) });
       }
     } catch (err) {
       results.push({ ...values, outcome: 'failed', error: err instanceof Error ? err.message : String(err) });
@@ -963,6 +980,9 @@ export interface BulkApproveResult {
   sent: number;
   failed: number;
   skipped: number;
+  // HDD-TODO #359 — Firefly status of the first failed post that involved
+  // Firefly (401 → credentials rejected, 0 → unreachable). Absent if none.
+  fireflyStatus?: number;
 }
 
 // §10.19 — bulk equivalent of repeating approveMessage across every
@@ -1009,8 +1029,11 @@ export async function bulkApproveMessages(
     try {
       await approveMessage(row.id, { db });
       result.sent++;
-    } catch {
+    } catch (err) {
       result.failed++;
+      if (result.fireflyStatus === undefined && err instanceof FireflyPostFailedError && err.fireflyStatus !== null) {
+        result.fireflyStatus = err.fireflyStatus;
+      }
     }
   }
   return result;

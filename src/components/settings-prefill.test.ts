@@ -93,3 +93,11 @@ describe('focusTargetForPrefill', () => {
     expect(a.id).not.toBe(b.id);
   });
 });
+
+describe('firefly-token prefill (HDD-TODO #359)', () => {
+  const tok: SettingsPrefill = { kind: 'firefly-token', detail: { token: 3 } };
+  it('lands on the Firefly pane and focuses the token input', () => {
+    expect(initialPaneForPrefill(tok)).toBe('firefly');
+    expect(focusTargetForPrefill(tok)).toEqual({ id: 'ak-firefly-token-focus-target', action: 'focus' });
+  });
+});

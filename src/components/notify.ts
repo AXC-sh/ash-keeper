@@ -16,11 +16,20 @@ export interface NotificationItem {
   // tag would (ApiCallModal). A live function reference, not serialized
   // data — notify.ts and NotificationHost run in the same browser context.
   onClick?: () => void;
+  // HDD-TODO #359 — optional separate button (e.g. "Open Settings" on a
+  // Firefly 401). Independent of onClick: its click never reaches it.
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
 }
 
 export interface NotifyOptions {
   duration?: number;
   onClick?: () => void;
+  action?: ToastAction;
 }
 
 type Listener = (items: NotificationItem[]) => void;
@@ -38,7 +47,7 @@ const DEFAULT_DURATION_MS = 4500;
 function push(type: NotificationType, text: string, opts: NotifyOptions = {}) {
   const id = nextId++;
   const duration = opts.duration ?? DEFAULT_DURATION_MS;
-  items = [...items, { id, type, text, duration, onClick: opts.onClick }];
+  items = [...items, { id, type, text, duration, onClick: opts.onClick, action: opts.action }];
   emit();
   setTimeout(() => dismissNotification(id), duration);
 }

@@ -3,7 +3,7 @@ import net from 'node:net';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/index.js';
 import { settings } from '../../db/schema.js';
-import { testConnection, normalizeFireflyUrl, FireflyConnectionError } from '../../lib/firefly.js';
+import { testConnection, normalizeFireflyUrl, FireflyConnectionError, fireflyStatusHeader } from '../../lib/firefly.js';
 import { retryFailedPosts } from '../../lib/actions.js';
 
 // HDD-TODO #89 — a bare hostname (or IPv4 literal), matching what
@@ -128,7 +128,7 @@ export const POST: APIRoute = async ({ request }) => {
       const msg = err instanceof FireflyConnectionError ? err.message : String(err);
       return new Response(JSON.stringify({ error: msg }), {
         status: 422,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...fireflyStatusHeader(err) },
       });
     }
   }

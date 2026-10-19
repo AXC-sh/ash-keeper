@@ -20,7 +20,13 @@ export const POST: APIRoute = async ({ request }) => {
 
   try {
     const result = await createManualTransaction(input);
-    return new Response(JSON.stringify(result), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify(result), {
+      status: 201,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(result.fireflyStatus !== null ? { 'X-Firefly-Status': String(result.fireflyStatus) } : {}),
+      },
+    });
   } catch (err) {
     if (err instanceof ManualTxError) return new Response(err.message, { status: err.status });
     console.error('[manual-transactions] unhandled error', err);

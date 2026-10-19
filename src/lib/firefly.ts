@@ -343,6 +343,7 @@ export class FireflyConnectionError extends Error {
     super(message);
   }
 }
+const mkConnError = (status: number, message: string) => new FireflyConnectionError(status, message);
 
 export class FireflyPostError extends Error {
   constructor(
@@ -353,11 +354,67 @@ export class FireflyPostError extends Error {
     super(message);
   }
 }
+const mkPostError = (status: number, message: string) => new FireflyPostError(status, message);
+
+// HDD-TODO #359 — Firefly's own error text, appended to every failure message
+// so the UI/row shows why, not just the status. Firefly errors are
+// {"message": "...", "exception": "..."}; a 422 adds
+// {"errors": {"transactions.0.destination_name": ["..."]}} and its generic
+// message ("The given data was invalid.") is useless without it. Returns ''
+// for a non-JSON/empty body or one with neither field, so callers fall back
+// to the bare status text.
+const MAX_FIREFLY_DETAIL = 300;
+export function fireflyErrorDetail(body: string): string {
+  let j: unknown;
+  try { j = JSON.parse(body); } catch { return ''; }
+  if (!j || typeof j !== 'object') return '';
+  const { message, errors } = j as { message?: unknown; errors?: unknown };
+  let out = typeof message === 'string' ? message.trim() : '';
+  if (errors && typeof errors === 'object') {
+    const fields = Object.entries(errors as Record<string, unknown>)
+      .map(([k, v]) => `${k}: ${(Array.isArray(v) ? v : [v]).map(String).join(' ')}`)
+      .join('; ');
+    if (fields) out = out ? `${out} (${fields})` : fields;
+  }
+  out = out.replace(/\s+/g, ' ');
+  return out.length > MAX_FIREFLY_DETAIL ? `${out.slice(0, MAX_FIREFLY_DETAIL - 1)}…` : out;
+}
+
+// `base` is the existing status-only text, e.g. "Firefly POST failed (401)".
+const withFireflyDetail = (base: string, body: string): string => {
+  const d = fireflyErrorDetail(body);
+  return d ? `${base}: ${d}` : base;
+};
+
+// fetch() throws (not a non-ok response) when Firefly is unreachable or DNS
+// fails; undici's message is just "fetch failed" with the real reason in
+// `cause`. Rethrown as `mk(0, ...)` — status 0 means "no HTTP response".
+async function fireflyFetch<E extends Error>(
+  url: string,
+  init: RequestInit,
+  mk: (status: number, message: string) => E,
+): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    const e = err as Error & { cause?: { message?: string; code?: string } };
+    const reason = e.cause?.code ?? e.cause?.message ?? e.message ?? String(err);
+    throw mk(0, `Firefly unreachable: ${reason}`);
+  }
+}
+
+// HDD-TODO #359 — response header the UI reads instead of parsing English:
+// X-Firefly-Status: <HTTP status Firefly returned>, or 0 when it could not be
+// reached. Spread into a Response's headers for any error that came from
+// Firefly; {} for everything else.
+export function fireflyStatusHeader(err: unknown): Record<string, string> {
+  return err instanceof FireflyPostError || err instanceof FireflyConnectionError
+    ? { 'X-Firefly-Status': String(err.status) }
+    : {};
+}
 
 export async function testConnection(url: string, token: string): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch(`${url}/api/v1/about`, {
+  const res = await fireflyFetch(`${url}/api/v1/about`, {
       // Without an explicit Accept header, Firefly III's server falls back
       // to serving its HTML login page (200 OK) instead of a JSON API
       // response or a proper 401 — even with a valid token. Root cause of
@@ -365,10 +422,7 @@ export async function testConnection(url: string, token: string): Promise<void> 
       // across sessions; confirmed by a direct curl with/without this header.
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       redirect: 'manual',
-    });
-  } catch (err) {
-    throw new FireflyConnectionError(0, `Network error: ${String(err)}`);
-  }
+  }, mkConnError);
   // opaqueredirect means the request was redirected (e.g. 302→/login): token rejected or wrong URL
   if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
     throw new FireflyConnectionError(
@@ -379,7 +433,7 @@ export async function testConnection(url: string, token: string): Promise<void> 
   if (!res.ok) {
     throw new FireflyConnectionError(
       res.status,
-      `Firefly connection failed: ${res.status} ${res.statusText}`,
+      withFireflyDetail(`Firefly connection failed: ${res.status} ${res.statusText}`, await res.text().catch(() => '')),
     );
   }
 }
@@ -400,7 +454,7 @@ async function writeTransaction(
   token: string,
   payload: FireflyTransactionPayload,
 ): Promise<FireflyPostResult> {
-  const res = await fetch(url, {
+  const res = await fireflyFetch(url, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -409,14 +463,14 @@ async function writeTransaction(
       Accept: 'application/json',
     },
     body: JSON.stringify(payload),
-  });
+  }, mkPostError);
 
   // Read the raw body once, regardless of outcome, so callers can capture
   // exactly what Firefly sent back — not just a flattened error string.
   const responseBody = await res.text().catch(() => '');
 
   if (!res.ok) {
-    throw new FireflyPostError(res.status, `Firefly ${method} failed (${res.status})`, responseBody);
+    throw new FireflyPostError(res.status, withFireflyDetail(`Firefly ${method} failed (${res.status})`, responseBody), responseBody);
   }
 
   let data: { data?: { id?: string } };
@@ -463,11 +517,11 @@ export async function getTransactionGroup(
   token: string,
   transactionId: string,
 ): Promise<string> {
-  const res = await fetch(`${url}/api/v1/transactions/${transactionId}`, {
+  const res = await fireflyFetch(`${url}/api/v1/transactions/${transactionId}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-  });
+  }, mkPostError);
   const responseBody = await res.text().catch(() => '');
-  if (!res.ok) throw new FireflyPostError(res.status, `Firefly GET failed (${res.status})`, responseBody);
+  if (!res.ok) throw new FireflyPostError(res.status, withFireflyDetail(`Firefly GET failed (${res.status})`, responseBody), responseBody);
   return responseBody;
 }
 
@@ -484,13 +538,13 @@ export async function deleteTransaction(
   token: string,
   transactionId: string,
 ): Promise<void> {
-  const res = await fetch(`${url}/api/v1/transactions/${transactionId}`, {
+  const res = await fireflyFetch(`${url}/api/v1/transactions/${transactionId}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-  });
+  }, mkPostError);
   if (res.ok || res.status === 404) return;
   const responseBody = await res.text().catch(() => '');
-  throw new FireflyPostError(res.status, `Firefly DELETE failed (${res.status})`, responseBody);
+  throw new FireflyPostError(res.status, withFireflyDetail(`Firefly DELETE failed (${res.status})`, responseBody), responseBody);
 }
 
 export interface FireflyAccount {
@@ -506,13 +560,13 @@ export interface FireflyAccount {
 // asset-only restriction covered the card-mapping use case, but the
 // source/destination fields now need Expense/Revenue/Liabilities too.
 export async function listAccounts(url: string, token: string): Promise<FireflyAccount[]> {
-  const res = await fetch(`${url}/api/v1/accounts?limit=1000`, {
+  const res = await fireflyFetch(`${url}/api/v1/accounts?limit=1000`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     redirect: 'manual',
-  });
+  }, mkConnError);
   const body = await res.text().catch(() => '');
   if (!res.ok) {
-    throw new FireflyConnectionError(res.status, `Firefly account list failed: ${res.status} ${res.statusText}`);
+    throw new FireflyConnectionError(res.status, withFireflyDetail(`Firefly account list failed: ${res.status} ${res.statusText}`, body));
   }
   let data: { data?: Array<{ id: string; attributes: { name: string; type: string; currency_code: string | null } }> };
   try {
@@ -531,13 +585,13 @@ export async function listAccounts(url: string, token: string): Promise<FireflyA
 // HDD-TODO #229 — backs the Category autocomplete in the Edit-extracted-
 // fields popup. Same JSON:API unwrap shape as listAccounts above.
 export async function listCategories(url: string, token: string): Promise<string[]> {
-  const res = await fetch(`${url}/api/v1/categories?limit=1000`, {
+  const res = await fireflyFetch(`${url}/api/v1/categories?limit=1000`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     redirect: 'manual',
-  });
+  }, mkConnError);
   const body = await res.text().catch(() => '');
   if (!res.ok) {
-    throw new FireflyConnectionError(res.status, `Firefly category list failed: ${res.status} ${res.statusText}`);
+    throw new FireflyConnectionError(res.status, withFireflyDetail(`Firefly category list failed: ${res.status} ${res.statusText}`, body));
   }
   let data: { data?: Array<{ attributes: { name: string } }> };
   try {
@@ -552,13 +606,13 @@ export async function listCategories(url: string, token: string): Promise<string
 // popup. Firefly's own field for a tag's identity is `tag`, not `name` —
 // see TagModel in Firefly's OpenAPI spec (confirmed directly, not assumed).
 export async function listTags(url: string, token: string): Promise<string[]> {
-  const res = await fetch(`${url}/api/v1/tags?limit=1000`, {
+  const res = await fireflyFetch(`${url}/api/v1/tags?limit=1000`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     redirect: 'manual',
-  });
+  }, mkConnError);
   const body = await res.text().catch(() => '');
   if (!res.ok) {
-    throw new FireflyConnectionError(res.status, `Firefly tag list failed: ${res.status} ${res.statusText}`);
+    throw new FireflyConnectionError(res.status, withFireflyDetail(`Firefly tag list failed: ${res.status} ${res.statusText}`, body));
   }
   let data: { data?: Array<{ attributes: { tag: string } }> };
   try {
@@ -580,13 +634,13 @@ export interface FireflyCurrency {
 // currencies only (a disabled one can't be used in a transaction). Same
 // JSON:API unwrap shape as listAccounts above.
 export async function listCurrencies(url: string, token: string): Promise<FireflyCurrency[]> {
-  const res = await fetch(`${url}/api/v1/currencies?limit=1000`, {
+  const res = await fireflyFetch(`${url}/api/v1/currencies?limit=1000`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     redirect: 'manual',
-  });
+  }, mkConnError);
   const body = await res.text().catch(() => '');
   if (!res.ok) {
-    throw new FireflyConnectionError(res.status, `Firefly currency list failed: ${res.status} ${res.statusText}`);
+    throw new FireflyConnectionError(res.status, withFireflyDetail(`Firefly currency list failed: ${res.status} ${res.statusText}`, body));
   }
   let data: { data?: Array<{ attributes: { code: string; name: string; symbol: string; decimal_places: number; enabled: boolean } }> };
   try {

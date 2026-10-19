@@ -118,7 +118,10 @@ export const POST: APIRoute = async ({ params, request }) => {
     // to tell "saved and re-synced" apart from "saved locally, sync failed".
     return new Response(JSON.stringify({ ok: true, status: result.status }), {
       status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(result.fireflyStatus !== undefined ? { 'X-Firefly-Status': String(result.fireflyStatus) } : {}),
+      },
     });
   } catch (err) {
     if (err instanceof MessageNotFoundError) return new Response('Message not found', { status: 404 });

@@ -250,10 +250,12 @@ export function ApiCallModal({
   // plain string, not JSON, so maskJsonAmounts (JSON.parse-or-bail) would
   // silently no-op on it. maskAmountsInText is the free-text masker
   // SmsBodyModal already uses for prose for exactly this reason. Today
-  // errorMessage is always FireflyPostError's generic
-  // "Firefly POST failed (422)" template (see firefly.ts) so this isn't a
-  // live leak yet, but it's the one value in this modal that skipped
-  // masking entirely, and the Response section is collapsed by default —
+  // errorMessage is FireflyPostError's "Firefly POST failed (422)" template
+  // plus, since HDD-TODO #359, Firefly's own message after a colon. That
+  // text is Firefly's validation prose and can quote a submitted figure, so
+  // masking is now load-bearing (maskAmountsInText works on any text; pinned
+  // in firefly-auth.test.ts). Before #185 it was the one value in this modal that
+  // skipped masking entirely, and the Response section is collapsed by default —
   // exactly the path someone diagnosing a failed post hits first.
   const displayErrorMessage = errorMessage && obfuscateBalance
     ? maskAmountsInText(errorMessage, knownAmounts)

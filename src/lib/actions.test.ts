@@ -496,7 +496,7 @@ describe('bulkApproveMessages', () => {
     insertPendingMessage(db, typeRow.id);
 
     const result = await bulkApproveMessages({ db });
-    expect(result).toEqual({ sent: 0, failed: 2, skipped: 0 });
+    expect(result).toEqual({ sent: 0, failed: 2, skipped: 0, fireflyStatus: 422 });
   });
 
   it('item 17 — restricts the batch to the given ids, leaving other eligible rows untouched', async () => {

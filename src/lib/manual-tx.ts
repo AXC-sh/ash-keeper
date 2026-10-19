@@ -21,7 +21,7 @@ import { listAccounts, type FireflyAccount } from './firefly.js';
 import { getBaseCurrency } from './fx.js';
 import { broadcastMessage } from './sse.js';
 import { normalizeCategory, normalizeTags } from './auto-tag-rules.js';
-import { approveMessage } from './actions.js';
+import { approveMessage, FireflyPostFailedError } from './actions.js';
 
 // Same literal offset as pipeline.ts's deriveManualTs and the Tasker
 // export's own generated JS — see the manual-ts-offset-convention skill.
@@ -243,6 +243,8 @@ export interface ManualTxResult {
   // Firefly error (status post_failed), or a precondition (Firefly not
   // configured, missing base amount) that left it in pending_review.
   error: string | null;
+  // HDD-TODO #359 — Firefly's HTTP status (0 = unreachable) when the post failed at Firefly.
+  fireflyStatus: number | null;
   templateId: number | null;
 }
 
@@ -347,15 +349,17 @@ export async function createManualTransaction(
   broadcastMessage({ type: 'message:new', id, status: 'pending_review' });
 
   let error: string | null = null;
+  let fireflyStatus: number | null = null;
   if (input.sendToFirefly) {
     try {
       await approveMessage(id, { db });
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
+      if (err instanceof FireflyPostFailedError && err.fireflyStatus !== null) fireflyStatus = err.fireflyStatus;
     }
   }
 
   const final = db.select({ status: messages.status, fireflyTransactionId: messages.fireflyTransactionId })
     .from(messages).where(eq(messages.id, id)).get()!;
-  return { id, status: final.status, fireflyTransactionId: final.fireflyTransactionId, error, templateId };
+  return { id, status: final.status, fireflyTransactionId: final.fireflyTransactionId, error, fireflyStatus, templateId };
 }

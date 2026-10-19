@@ -70,6 +70,16 @@ function EstusToast({ item, onDismiss }: { item: NotificationItem; onDismiss: ()
         {item.text}
       </span>
 
+      {item.action && (
+        <button
+          type="button"
+          class="ak-toast-action-btn"
+          onClick={(e: MouseEvent) => { e.stopPropagation(); item.action!.onClick(); onDismiss(); }}
+        >
+          {item.action.label}
+        </button>
+      )}
+
       <button
         onClick={(e: MouseEvent) => { e.stopPropagation(); onDismiss(); }}
         aria-label="Dismiss"

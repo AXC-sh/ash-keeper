@@ -35,5 +35,12 @@ export const POST: APIRoute = async ({ request }) => {
     return new Response(`at most ${MAX_IDS} ids per request`, { status: 400 });
   }
   const results = await applyAutoTagRulesToPosted(unique, dryRun);
-  return new Response(JSON.stringify({ results }), { headers: { 'Content-Type': 'application/json' } });
+  // HDD-TODO #359 — first Firefly status among failed rows (401 → token rejected).
+  const fireflyStatus = results.find((r) => r.fireflyStatus !== undefined)?.fireflyStatus;
+  return new Response(JSON.stringify({ results }), {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(fireflyStatus !== undefined ? { 'X-Firefly-Status': String(fireflyStatus) } : {}),
+    },
+  });
 };

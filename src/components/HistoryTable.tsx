@@ -11,6 +11,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import type { FilterDropdownProps } from 'antd/es/table/interface';
 import { notify } from './notify.js';
+import { withFireflyAuthAction } from '../lib/firefly-auth.js';
 import { useSSE, type SSEEvent } from './useSSE.js';
 import { BonfireIcon } from './BonfireIcon.jsx';
 import { StatusCountBadge } from './StatusCountBadge.jsx';
@@ -479,12 +480,12 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         body: JSON.stringify(body),
       });
       if (!res.ok) {
-        void notify.error(`Edit failed: ${await res.text()}`);
+        void notify.error(`Edit failed: ${await res.text()}`, withFireflyAuthAction(res));
         return false;
       }
       const result: { status: 'approved' | 'edit_failed' } = await res.json();
       if (result.status === 'edit_failed') {
-        void notify.error('Saved locally, but re-syncing to Firefly failed — see the Failed tag for details.');
+        void notify.error('Saved locally, but re-syncing to Firefly failed — see the Failed tag for details.', withFireflyAuthAction(res));
       }
       setEditTarget(null);
       setEditDraft(null);
@@ -511,7 +512,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         try {
           const res = await fetch(`/api/messages/${msg.id}/delete-posted`, { method: 'POST' });
           if (!res.ok) {
-            void notify.error(`Delete failed: ${await res.text()}`);
+            void notify.error(`Delete failed: ${await res.text()}`, withFireflyAuthAction(res));
             return;
           }
           await refresh();
@@ -542,7 +543,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         try {
           const res = await fetch(`/api/messages/${msg.id}/send-back-to-review`, { method: 'POST' });
           if (!res.ok) {
-            void notify.error(`Send back to review failed: ${await res.text()}`);
+            void notify.error(`Send back to review failed: ${await res.text()}`, withFireflyAuthAction(res));
             return;
           }
           void notify.success('Sent back to review.');

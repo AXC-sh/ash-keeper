@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/index.js';
 import { settings } from '../../db/schema.js';
-import { listAccounts, FireflyConnectionError } from '../../lib/firefly.js';
+import { listAccounts, FireflyConnectionError, fireflyStatusHeader } from '../../lib/firefly.js';
 
 // Item 9.5/9.6 — backs the searchable account-select dropdown. Item 9.6
 // specifically: account mapping shouldn't be offered at all until Firefly
@@ -24,7 +24,7 @@ export const GET: APIRoute = async () => {
     const msg = err instanceof FireflyConnectionError ? err.message : String(err);
     return new Response(JSON.stringify({ error: msg }), {
       status: 502,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...fireflyStatusHeader(err) },
     });
   }
 };

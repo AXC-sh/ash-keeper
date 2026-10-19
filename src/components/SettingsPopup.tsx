@@ -38,6 +38,7 @@ import { parseTags } from '../lib/tags.js';
 import { CollapseChevron } from './ApiCallModal.js';
 import type { AccountOverrideEventDetail } from '../lib/account-override-event.js';
 import type { AutoTagRuleEventDetail } from '../lib/auto-tag-event.js';
+import type { FireflyTokenEventDetail } from '../lib/firefly-auth.js';
 import type { ManualTxTemplate } from '../lib/manual-row.js';
 
 type Pane = 'appearance' | 'firefly' | 'message-types' | 'account-overrides' | 'auto-tag' | 'manual-templates' | 'dynamic-tokens' | 'currency-overrides' | 'bulk-import' | 'tasker' | 'network';
@@ -59,7 +60,9 @@ type Pane = 'appearance' | 'firefly' | 'message-types' | 'account-overrides' | '
 // survive, so no precedence rule can be got wrong later.
 export type SettingsPrefill =
   | { kind: 'account-override'; detail: AccountOverrideEventDetail }
-  | { kind: 'auto-tag'; detail: AutoTagRuleEventDetail };
+  | { kind: 'auto-tag'; detail: AutoTagRuleEventDetail }
+  // HDD-TODO #359 — toast "Open Settings" button after a Firefly 401.
+  | { kind: 'firefly-token'; detail: FireflyTokenEventDetail };
 
 // Which pane a freshly-opened Settings lands on. Pure and exported so
 // settings-prefill.test.ts can pin it — "newest wins" is exactly the kind of
@@ -68,6 +71,7 @@ export type SettingsPrefill =
 // be lost in the process.
 export function initialPaneForPrefill(prefill: SettingsPrefill | null | undefined): Pane {
   if (!prefill) return 'appearance';
+  if (prefill.kind === 'firefly-token') return 'firefly';
   return prefill.kind === 'account-override' ? 'account-overrides' : 'auto-tag';
 }
 
@@ -88,6 +92,8 @@ export function focusTargetForPrefill(
   prefill: SettingsPrefill | null | undefined,
 ): { id: string; action: 'click' | 'focus' } | null {
   if (!prefill) return null;
+  // Plain text input: .focus() is right on desktop and mobile alike.
+  if (prefill.kind === 'firefly-token') return { id: FIREFLY_TOKEN_FOCUS_TARGET_ID, action: 'focus' };
   return prefill.kind === 'account-override'
     ? { id: ACCOUNT_OVERRIDE_FOCUS_TARGET_ID, action: 'click' }
     : { id: AUTO_TAG_FOCUS_TARGET_ID, action: 'focus' };
@@ -118,6 +124,8 @@ function runPrefillFocus(prefill: SettingsPrefill | null | undefined, isMobile: 
   if (target.action === 'click' && !isMobile) el?.click();
   else el?.focus();
 }
+
+const FIREFLY_TOKEN_FOCUS_TARGET_ID = 'ak-firefly-token-focus-target';
 
 interface SettingsData {
   fireflyUrl: string;
@@ -844,6 +852,7 @@ function FireflyPane() {
         <label style={LABEL_STYLE}>Personal Access Token</label>
         <div style={{ position: 'relative' }}>
           <input
+            id={FIREFLY_TOKEN_FOCUS_TARGET_ID}
             type={showToken ? 'text' : 'password'}
             value={token}
             onInput={(e: Event) => setToken((e.target as HTMLInputElement).value)}

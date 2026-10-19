@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { SettingOutlined } from '@ant-design/icons';
 import { SettingsPopup, type SettingsPrefill } from './SettingsPopup.jsx';
 import { ACCOUNT_OVERRIDE_EVENT, type AccountOverrideEventDetail } from '../lib/account-override-event.js';
+import { FIREFLY_TOKEN_EVENT, type FireflyTokenEventDetail } from '../lib/firefly-auth.js';
 import { AUTO_TAG_RULE_EVENT, type AutoTagRuleEventDetail } from '../lib/auto-tag-event.js';
 
 export function SettingsButton() {
@@ -62,6 +63,20 @@ export function SettingsButton() {
     return () => window.removeEventListener(AUTO_TAG_RULE_EVENT, handleAutoTagRule);
   }, []);
 
+  // HDD-TODO #359 — the toast's "Open Settings" button after a Firefly 401.
+  // Unlike the table-cell sources, the toast (z-index 2000) stays clickable
+  // above an already-open Settings, so this one CAN arrive while mounted:
+  // the key on <SettingsPopup> below remounts it on the new token so the
+  // initial-pane + focus logic runs again.
+  useEffect(() => {
+    function handleFireflyToken(e: Event) {
+      setPrefill({ kind: 'firefly-token', detail: (e as CustomEvent<FireflyTokenEventDetail>).detail });
+      setOpen(true);
+    }
+    window.addEventListener(FIREFLY_TOKEN_EVENT, handleFireflyToken);
+    return () => window.removeEventListener(FIREFLY_TOKEN_EVENT, handleFireflyToken);
+  }, []);
+
   return (
     <>
       <button
@@ -89,7 +104,7 @@ export function SettingsButton() {
         <SettingOutlined />
       </button>
       {open && (
-        <SettingsPopup onClose={() => setOpen(false)} prefill={prefill} />
+        <SettingsPopup key={prefill?.detail.token} onClose={() => setOpen(false)} prefill={prefill} />
       )}
     </>
   );

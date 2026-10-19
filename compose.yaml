@@ -1,0 +1,13 @@
+services:
+  ashkeeper:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "4321:4321"
+    volumes:
+      - ./data:/app/data
+    environment:
+      # Comma-separated bare hostnames you reach the UI by (no protocol/port).
+      # Required for anything other than localhost, or POSTs are rejected.
+      # ALLOWED_HOSTS: ashkeeper.example.com,192.168.1.50

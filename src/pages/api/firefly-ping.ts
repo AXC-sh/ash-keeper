@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/index.js';
 import { settings } from '../../db/schema.js';
-import { testConnection, FireflyConnectionError } from '../../lib/firefly.js';
+import { testConnection, FireflyConnectionError, fireflyStatusHeader } from '../../lib/firefly.js';
 
 // HDD-TODO #27 (backend half) — backs the Firefly banner's heartbeat
 // indicator/hover tooltip (UI half is a separate ashkeeper-ui task). Cheap
@@ -32,7 +32,7 @@ export const GET: APIRoute = async () => {
     const msg = err instanceof FireflyConnectionError ? err.message : String(err);
     return new Response(JSON.stringify({ ok: false, latencyMs: Date.now() - start, error: msg }), {
       status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...fireflyStatusHeader(err) },
     });
   }
 };

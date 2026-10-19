@@ -57,7 +57,7 @@ review-*.png
 .claude/settings.json
 
 # HDD Todo
-HDD-TODO.md
+HDD-TODO*.md
 
 # macOS AppleDouble sidecar files (created when the repo is touched over SMB/AFP)
 ._*

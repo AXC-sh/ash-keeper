@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/index.js';
 import { settings } from '../../db/schema.js';
-import { listTags, FireflyConnectionError } from '../../lib/firefly.js';
+import { listTags, FireflyConnectionError, fireflyStatusHeader } from '../../lib/firefly.js';
 
 // HDD-TODO #229 — backs the Tags multi-select in the Edit-extracted-fields
 // popup. Same shape as firefly-accounts.ts.
@@ -22,7 +22,7 @@ export const GET: APIRoute = async () => {
     const msg = err instanceof FireflyConnectionError ? err.message : String(err);
     return new Response(JSON.stringify({ error: msg }), {
       status: 502,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...fireflyStatusHeader(err) },
     });
   }
 };

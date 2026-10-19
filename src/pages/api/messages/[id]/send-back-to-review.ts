@@ -5,7 +5,7 @@ import {
   MessageNotPostedError,
   FireflyNotConfiguredError,
 } from '../../../../lib/actions.js';
-import { FireflyPostError } from '../../../../lib/firefly.js';
+import { FireflyPostError, fireflyStatusHeader } from '../../../../lib/firefly.js';
 import { parseMessageId } from '../../../../lib/api-params.js';
 
 // HDD-TODO #157's sibling feature — deletes an already-posted transaction
@@ -30,7 +30,7 @@ export const POST: APIRoute = async ({ params }) => {
     if (err instanceof FireflyPostError) {
       // Mirrors delete-posted.ts's FireflyPostError handling — 502
       // (upstream failure), not 500, so the client shows the real reason.
-      return new Response(err.message, { status: 502 });
+      return new Response(err.message, { status: 502, headers: fireflyStatusHeader(err) });
     }
     console.error('[send-back-to-review] unhandled error', err);
     return new Response('Internal server error', { status: 500 });

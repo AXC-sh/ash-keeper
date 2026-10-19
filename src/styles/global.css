@@ -528,6 +528,18 @@ button:not(.ant-btn):not(.ak-autotag-head):focus-visible {
   outline: 2px solid var(--color-ember);
   outline-offset: 2px;
 }
+/* HDD-TODO #359 — toast action button ("Open Settings"). A small control, so
+   Hover/Active come from the blanket plain-<button> invert rules above and
+   Focus from the blanket ember outline rule; only Idle/Disabled live here.
+   Squircle radius 4 = antd-theme.ts borderRadius token. */
+.ak-toast-action-btn {
+  position: relative; flex-shrink: 0;
+  background: transparent; color: var(--color-text);
+  border: 1px solid var(--color-ember); border-radius: 4px;
+  padding: 4px 10px; font-size: 0.75rem; line-height: 1.2; cursor: pointer;
+}
+.ak-toast-action-btn:disabled { color: var(--color-muted); border-color: var(--color-border); cursor: not-allowed; }
+
 /* HDD-TODO #344 — auto-tag rule accordion header. A large surface, so Hover
    steps the card's glass fill up one notch instead of inverting (excluded
    from the blanket invert rule above). Focus is an inset ember ring: the

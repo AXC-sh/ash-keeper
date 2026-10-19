@@ -39,7 +39,10 @@ export const POST: APIRoute = async ({ params }) => {
       // The row is already recorded as post_failed with this same message —
       // 502 (upstream failure) rather than 500, so the client shows the
       // real reason instead of a generic "internal server error".
-      return new Response(err.message, { status: 502 });
+      return new Response(err.message, {
+        status: 502,
+        headers: err.fireflyStatus === null ? {} : { 'X-Firefly-Status': String(err.fireflyStatus) },
+      });
     }
     console.error('[approve] unhandled error', err);
     return new Response('Internal server error', { status: 500 });

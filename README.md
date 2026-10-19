@@ -34,6 +34,20 @@ If you reach the app from anywhere other than `localhost`/`127.0.0.1` on the mac
 
 The Tasker webhook and the browser UI are different clients. If you put the app behind an access gateway, protect them with separate policies: a machine credential for the webhook, a human login for the UI.
 
+## Run with Docker
+
+```
+docker compose up -d --build
+```
+
+The UI is on port 4321. Set `ALLOWED_HOSTS` in `compose.yaml` (comma-separated bare hostnames, e.g. `ashkeeper.example.com,192.168.1.50`) unless you only use `localhost`.
+
+Data lives in `./data` (SQLite plus its `-wal`/`-shm` files), mounted at `/app/data`. The container runs as the `node` user (uid 1000), so `./data` must be writable by uid 1000 (`chown 1000:1000 data` as root, or `chmod 777 data` on a private host). Migrations apply on startup.
+
+Upgrade: `git pull && docker compose up -d --build`.
+
+Backup: stop the container and copy `data/`, or run `sqlite3 data/ashkeeper.sqlite ".backup backup.sqlite"` while it runs. The Settings Restart button works through the `restart: unless-stopped` policy.
+
 ## Repository layout
 
 ```
