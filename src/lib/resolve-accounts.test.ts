@@ -11,7 +11,7 @@ import {
   type RowForResolution,
 } from './resolve-accounts.js';
 
-// Shared empty-overrides fixture for every existing (pre-HDD-TODO-#214) test
+// Shared empty-overrides fixture for every existing (pre-HDD-TODO-#154) test
 // case — asserts those cases' tier-0..4 behavior is completely unchanged
 // when no override is present. The dedicated override-tier coverage below
 // uses its own populated arrays instead.
@@ -174,7 +174,7 @@ describe('resolveAccounts', () => {
     expect(result.destination).toBe('Cliq Suspense');
   });
 
-  // HDD-TODO #161 — tier 1 (cardResolvesSide) must outrank tier 2 (a
+  // HDD-TODO #101 — tier 1 (cardResolvesSide) must outrank tier 2 (a
   // from_account/to_account tag mapping) on the SAME side; the existing
   // "card resolution (source) and to_account resolution (destination) can
   // apply to different sides" case above doesn't exercise this since it
@@ -203,7 +203,7 @@ describe('resolveAccounts', () => {
   });
 
   it('a card-resolved destination is not clobbered by an unmapped to_account literal (Card Reversal scenario)', () => {
-    // Regression case for HDD-TODO #35/#36 — Card Reversal tags a merchant
+    // Regression case for HDD-TODO #34/#35 — Card Reversal tags a merchant
     // span as to_account purely for description-template use, but
     // destination is already fully determined by card_resolves_side. The
     // merchant text never matches any card_accounts row, so the literal
@@ -295,7 +295,7 @@ describe('attachResolvedFrom', () => {
     expect(row.resolvedFrom).toBe('Home Account');
   });
 
-  // HDD-TODO #177 — a tier 1-3 matched row can itself be a chain pointer.
+  // HDD-TODO #117 — a tier 1-3 matched row can itself be a chain pointer.
   it('resolves a card mapping that chains to another mapping\'s accountName', () => {
     const chainMappings = [
       { id: 1, bankSlug: 'example-bank', kind: 'card' as const, identifier: '1234', accountName: null, targetMappingId: 2 },
@@ -511,7 +511,7 @@ describe('resolveEffectiveStaticAccounts', () => {
   });
 });
 
-// HDD-TODO #193 — tier 0, the per-message manual override checked before
+// HDD-TODO #133 — tier 0, the per-message manual override checked before
 // tiers 1-4 (card/from_account/to_account tag matches, the to_account
 // literal fallback, and the type's static fallback). resolveMessageAccounts
 // is exercised directly here (rather than through attachResolvedFrom/
@@ -617,9 +617,9 @@ describe('resolveMessageAccounts — tier 0 manual override', () => {
   });
 });
 
-// HDD-TODO #214 — the global account_overrides redirect, applied as a final
+// HDD-TODO #154 — the global account_overrides redirect, applied as a final
 // step after every other tier (0-4) has already decided a side's name.
-describe('resolveMessageAccounts — global account_overrides redirect (HDD-TODO #214)', () => {
+describe('resolveMessageAccounts — global account_overrides redirect (HDD-TODO #154)', () => {
   const baseRow = {
     bankSlug: 'example-bank',
     extractedCard: '1234',
@@ -861,7 +861,7 @@ describe('attachResolved* — ingestResolved fields (tier 0 excluded)', () => {
     expect(row.ingestResolvedTo).toBe('Fooddash Market'); // tiers 1-4, then redirected
   });
 
-  // HDD-TODO #347 — a typeless row resolves only through tier 0 (that is
+  // HDD-TODO #217 — a typeless row resolves only through tier 0 (that is
   // where a manual transaction keeps its From/To); the ingest-time name
   // stays null on both sides, since no auto-tag rule can match a typeless row.
   it('typeless row: only tier 0 resolves, ingest names stay null', () => {
@@ -899,7 +899,7 @@ describe('attachResolved* — ingestResolved fields (tier 0 excluded)', () => {
   });
 });
 
-describe('#334 deposit from_account literal source', () => {
+describe('#204 deposit from_account literal source', () => {
   const msg = (from: string | null) => ({ bankSlug: 'b', extractedCard: null, extractedFromAccount: from, extractedToAccount: null });
   const type = (direction: 'withdrawal' | 'deposit' | 'transfer') =>
     ({ fromAccount: 'Transaction Reversals', toAccount: 'Main', cardResolvesSide: 'none' as const, direction });

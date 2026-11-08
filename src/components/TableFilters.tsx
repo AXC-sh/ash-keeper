@@ -14,7 +14,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 // extra component-level state needed in the calling table, matching how
 // the existing Message Type/Status `filters` columns already work.
 //
-// Mobile note (HDD-TODO #203): these no longer render only on desktop.
+// Mobile note (HDD-TODO #143): these no longer render only on desktop.
 // MobileFilterChips.tsx reuses these exact three components inside its
 // bottom-sheet Drawer (stubbing the FilterDropdownProps members none of
 // them reads — prefixCls/filters/close/visible — and wiring the four they
@@ -27,7 +27,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 
 const ACTIVE_COLOR = 'var(--color-ember)'; // matches colorPrimary in antd-theme.ts
 
-// HDD-TODO #69 — a custom `filterDropdown` render prop (all three below) is
+// HDD-TODO #68 — a custom `filterDropdown` render prop (all three below) is
 // rendered raw inside antd's Dropdown popup with no Menu wrapper, so it
 // never picks up the panel background antd normally supplies via Menu's own
 // component tokens — the popup showed page content bleeding straight
@@ -45,7 +45,7 @@ const FILTER_DROPDOWN_STYLE = {
   boxShadow: '0 4px 20px rgba(0,0,0,0.6)',
 };
 
-// HDD-TODO #203 — inside a bottom-sheet Drawer the panel chrome above is
+// HDD-TODO #143 — inside a bottom-sheet Drawer the panel chrome above is
 // redundant (the Drawer is already an opaque bordered surface), so the
 // `sheet` variant drops it and unsets the fixed popup padding.
 function containerStyle(sheet?: boolean) {
@@ -101,7 +101,7 @@ export function textOnFilter<T>(getValue: (record: T) => string | null) {
   };
 }
 
-// --- Numeric range (Amount) — plus Category/Tags (HDD-TODO #237 follow-up) --
+// --- Numeric range (Amount) — plus Category/Tags (HDD-TODO #168 follow-up) --
 //
 // Category/Tags have no column of their own (they render as glyph badges
 // inside the Amount cell — CategoryTagBadges.tsx), so per the owner's own
@@ -244,7 +244,7 @@ export function amountOnFilter<T>(
   };
 }
 
-// HDD-TODO #203 — the mobile filter chip shows what's currently selected in
+// HDD-TODO #143 — the mobile filter chip shows what's currently selected in
 // its own label. Decoding lives here, next to encodeAmountFilter, so the
 // encoded-key format stays owned by one file.
 export function summarizeAmountRange(key: string): string {
@@ -312,7 +312,7 @@ export function DateRangeFilterDropdown({
   );
 }
 
-// HDD-TODO #203 — chip-label counterpart to encodeDateRange, same reasoning
+// HDD-TODO #143 — chip-label counterpart to encodeDateRange, same reasoning
 // as summarizeAmountRange above.
 export function summarizeDateRange(key: string): string {
   const [startIso, endIso] = key.split('|');

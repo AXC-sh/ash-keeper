@@ -1,4 +1,4 @@
-// HDD-TODO #318 — the desktop account-picker panel's above/below decision,
+// HDD-TODO #188 — the desktop account-picker panel's above/below decision,
 // pulled out of FireflyAccountSelect.tsx so it can be asserted without a
 // browser. See the long comment above that file's <Popover> for why this
 // decision is ours to make at all rather than antd's autoAdjustOverflow's.

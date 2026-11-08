@@ -16,7 +16,7 @@ describe('copyToClipboard', () => {
     expect(writeText).toHaveBeenCalledWith('hello');
   });
 
-  it('falls back to document.execCommand when navigator.clipboard is undefined (HDD-TODO #189 — insecure/HTTP context)', async () => {
+  it('falls back to document.execCommand when navigator.clipboard is undefined (HDD-TODO #129 — insecure/HTTP context)', async () => {
     // Mirrors a real plain-HTTP origin: the Clipboard API is only exposed
     // in secure contexts, so navigator.clipboard itself is undefined there
     // — not present with a rejecting writeText.
@@ -58,7 +58,7 @@ describe('copyToClipboard', () => {
   });
 
   it('returns false — not a silent throw — when both the modern API and the fallback are unavailable', async () => {
-    // This is the exact failure mode the original #189 bug report
+    // This is the exact failure mode the original #129 bug report
     // described: nothing available to copy with, and (before this fix) no
     // signal to the caller that anything went wrong.
     vi.stubGlobal('navigator', {});

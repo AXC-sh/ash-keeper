@@ -1,8 +1,11 @@
 import type { APIRoute } from 'astro';
 import { db } from '../../../db/index.js';
 import { messages, messageTypes, cardAccounts, accountOverrides } from '../../../db/schema.js';
-import { and, desc, eq, getTableColumns, inArray, like, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, like, or } from 'drizzle-orm';
+import { messageListColumns } from '../../../lib/message-list-columns.js';
 import { attachResolvedFrom, attachResolvedTo } from '../../../lib/resolve-accounts.js';
+import { attachDecidedDirection } from '../../../lib/dynamic-direction.js';
+import { attachAutoApproveTrail } from '../../../lib/auto-approve.js';
 
 // #28 — statuses the search palette can actually navigate to. Deliberately
 // excludes 'rejected'/'staged'/'duplicate': those rows persist in the DB
@@ -17,7 +20,7 @@ const SEARCHABLE_STATUSES = [
   'pending_triage', 'ignored',
 ] as const;
 
-export const GET: APIRoute = ({ url }) => {
+export const GET: APIRoute = async ({ url }) => {
   const statusParam = url.searchParams.get('status');
   // Item #10 — IncomingMessageToast's SSE payload only carries {id, status}
   // (see pipeline.ts's broadcastMessage call sites); clicking the toast
@@ -30,7 +33,7 @@ export const GET: APIRoute = ({ url }) => {
   // route's existing select/join/attachResolved* shape rather than a
   // parallel /api/messages/search.ts endpoint.
   const qParam = url.searchParams.get('q');
-  // HDD-TODO #157 — edit_failed/deleted added: HistoryTable.tsx's refresh()
+  // HDD-TODO #97 — edit_failed/deleted added: HistoryTable.tsx's refresh()
   // and StatusCountBadge now query these directly (see HISTORY_STATUSES),
   // and without an entry here they'd silently fall through to the
   // unfiltered "return every message" branch below instead of erroring.
@@ -41,7 +44,7 @@ export const GET: APIRoute = ({ url }) => {
   ] as const;
 
   const base = db.select({
-    ...getTableColumns(messages),
+    ...messageListColumns,
     typeName: messageTypes.name,
     typeFromAccount: messageTypes.fromAccount,
     typeToAccount: messageTypes.toAccount,
@@ -49,6 +52,8 @@ export const GET: APIRoute = ({ url }) => {
     typeDirection: messageTypes.direction,
     typeFromAccountMappingId: messageTypes.fromAccountMappingId,
     typeToAccountMappingId: messageTypes.toAccountMappingId,
+    typeFromAccountId: messageTypes.fromAccountId,
+    typeToAccountId: messageTypes.toAccountId,
   })
     .from(messages)
     .leftJoin(messageTypes, eq(messages.typeId, messageTypes.id));
@@ -95,7 +100,7 @@ export const GET: APIRoute = ({ url }) => {
   }
   const allMappings = db.select().from(cardAccounts).all();
   const allOverrides = db.select().from(accountOverrides).all();
-  const rows = attachResolvedTo(attachResolvedFrom(rawRows, allMappings, allOverrides), allMappings, allOverrides);
+  const rows = attachAutoApproveTrail(await attachDecidedDirection(attachResolvedTo(attachResolvedFrom(rawRows, allMappings, allOverrides), allMappings, allOverrides), db), db);
 
   // Strip firefly_token equivalent — messages don't contain tokens, but
   // strip firefly_post_error from history rows to keep payload lean.

@@ -31,7 +31,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   const { bank, sms } = body as { bank: string; sms: string };
-  // HDD-TODO #53/#63 — no real "received" timestamp exists for a hand-typed
+  // HDD-TODO #52/#62 — no real "received" timestamp exists for a hand-typed
   // message. Pass '' as a sentinel and let ingest()'s isManual branch derive
   // one: it prioritizes a date/time actually parsed out of the sms body
   // (reusing the same classify() pattern-matching used for real SMS) over

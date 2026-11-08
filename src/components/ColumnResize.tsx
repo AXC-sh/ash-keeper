@@ -47,7 +47,7 @@ interface ResizeHeaderExtraProps {
   // on every `<th>` unconditionally would silently break that column's
   // sticky-on-scroll behavior. Set from `column.fixed` in withColumnResize.
   //
-  // HDD-TODO #327 (finding 5) — currently always `false` at the one call
+  // HDD-TODO #197 (finding 5) — currently always `false` at the one call
   // site that sets it: `6264b92` made `isExcluded()` exclude `key ===
   // 'actions'` outright, and Actions is the only `fixed` column across all
   // four tables, so no resizable column ever reaches withColumnResize with
@@ -57,14 +57,14 @@ interface ResizeHeaderExtraProps {
   // live for the day a `fixed` column is made resizable again, at which
   // point this prop starts actually mattering.
   resizeAlreadyPositioned?: boolean;
-  // HDD-TODO #324 — the width this column is currently stored/requested
+  // HDD-TODO #194 — the width this column is currently stored/requested
   // at (`useColumnWidths`'s `widths[key]`), undefined for a column the
   // user has never resized. Fed to `resizeBaseWidth()` so a gesture bases
   // its math on what was last requested rather than on `measuredWidth()`
   // alone, which a hug column under `table-layout: auto` can pin above
   // the requested value (see resizeBaseWidth's own comment).
   resizeCurrentWidth?: number;
-  // HDD-TODO #326 — set only while the table is still on `table-layout:
+  // HDD-TODO #196 — set only while the table is still on `table-layout:
   // auto`. Called once, at the start of the first resize gesture on this
   // table, with every header cell's measured width in DOM order (this
   // `<th>`'s own siblings, which includes the columns antd injects and the
@@ -142,7 +142,7 @@ export function ResizableHeaderCell(props: HeaderCellProps) {
     return resizeBaseWidth(resizeCurrentWidth, measuredWidth());
   }
 
-  // HDD-TODO #326 — the switchover. Reads every `<th>` in this header row,
+  // HDD-TODO #196 — the switchover. Reads every `<th>` in this header row,
   // not just this one, so withColumnResize can store a width for every
   // column before the table flips to `table-layout: fixed`; a column left
   // without an explicit width under `fixed` would collapse (or, if it is
@@ -201,14 +201,14 @@ export function ResizableHeaderCell(props: HeaderCellProps) {
     resize(nextWidthFromKey(baseWidth(), e.key === 'ArrowRight' ? 'grow' : 'shrink', minWidth));
   }
 
-  // Half 2 of #324: once a column carries a stored width, the cell must
+  // Half 2 of #194: once a column carries a stored width, the cell must
   // actually be allowed to render at it under `table-layout: auto` — the
   // browser otherwise refuses to shrink a cell below its content's
   // natural width. Scoped to resizeCurrentWidth !== undefined (a column
   // the user has explicitly touched) only: an untouched hug column must
   // keep rendering at its full content width with no ellipsis, exactly
   // as before (#23's own onHeaderCell/onCell nowrap overrides stay
-  // load-bearing for that case). #319 is the in-repo precedent for this
+  // load-bearing for that case). #189 is the in-repo precedent for this
   // exact overflow/textOverflow/ellipsis combination.
   const shrinkStyle = resizeCurrentWidth !== undefined
     ? { overflow: 'hidden' as const, textOverflow: 'ellipsis' as const, maxWidth: resizeCurrentWidth }
@@ -218,7 +218,7 @@ export function ResizableHeaderCell(props: HeaderCellProps) {
     ...(resizeAlreadyPositioned ? {} : { position: 'relative' as const }),
     ...shrinkStyle,
   };
-  // HDD-TODO #326 — `overflow: hidden` on the <th>/<td> box itself (above)
+  // HDD-TODO #196 — `overflow: hidden` on the <th>/<td> box itself (above)
   // only constrains that box's own render; it does not stop
   // `table-layout: auto` from still sizing the COLUMN off an unbreakable
   // descendant one level deeper (full root-cause + per-column diagnosis
@@ -258,21 +258,21 @@ export interface ColumnResizeOptions {
    *  (icon-only `title: ''` columns, and the `'spacer'`/`'actions'` keys)
    *  — e.g. Triage/Ignored's real "SMS Body" column. */
   excludeKeys?: ReadonlySet<string>;
-  /** HDD-TODO #326 — receives a width for EVERY column (measured, DOM
+  /** HDD-TODO #196 — receives a width for EVERY column (measured, DOM
    *  order already mapped to keys) at the first resize gesture on this
    *  table. Omitting it keeps the table on `table-layout: auto` forever,
    *  which is what the unit tests do. */
   onSeedWidths?: (widths: Record<string, number>) => void;
-  /** HDD-TODO #326 — double-click-to-reset, once the table has switched to
+  /** HDD-TODO #196 — double-click-to-reset, once the table has switched to
    *  `fixed`: restores this one column to its switchover-measured width.
    *  See the `onResetWidth` call site below, and the hook's
-   *  `resetToDefaultWidth`. Omitting it keeps the pre-#326 per-column
+   *  `resetToDefaultWidth`. Omitting it keeps the pre-#196 per-column
    *  behaviour (drop the entry), which is what the unit tests assert for
    *  the `auto` path. */
   onResetToDefaultWidth?: (key: string) => void;
 }
 
-/** HDD-TODO #326 — everything the `<Table>` itself needs, alongside the
+/** HDD-TODO #196 — everything the `<Table>` itself needs, alongside the
  *  mapped columns. Before the switchover these are exactly the values the
  *  tables hardcoded previously (`scroll={{ x: 'max-content' }}`, no
  *  `tableLayout`, antd's own selection-column width). */
@@ -292,9 +292,9 @@ export interface ColumnResizeResult<T> {
   selectionColumnWidth: number | undefined;
 }
 
-// HDD-TODO #324 follow-up — a column of functional controls (Approve/
+// HDD-TODO #194 follow-up — a column of functional controls (Approve/
 // Reject/⋮, "View SMS", etc.) has no shrink semantics: `text-overflow:
-// ellipsis` (the #324 fix's half 2) does nothing to button elements, it
+// ellipsis` (the #194 fix's half 2) does nothing to button elements, it
 // just hard-clips them, and the plateau bug this ticket fixed was the
 // only thing that had been keeping the Actions column from actually
 // shrinking that far. All four tables (Review/History/Triage/Ignored)
@@ -303,7 +303,7 @@ export interface ColumnResizeResult<T> {
 // — same reasoning #23's own Done entry already recorded for the
 // `newArrival`/`spacer` exclusions.
 //
-// HDD-TODO #326 — renamed from `isExcluded` to make the distinction this
+// HDD-TODO #196 — renamed from `isExcluded` to make the distinction this
 // predicate now has to carry explicit: it answers "may the user DRAG this
 // column?", not "does this column get a width?". Under `table-layout:
 // fixed` every column needs an explicit width or it collapses/stretches,
@@ -327,10 +327,10 @@ export function withColumnResize<T>(columns: ColumnsType<T>, opts: ColumnResizeO
   const columnKeys = columns.map((column) => (
     typeof (column as ColumnType<T>).key === 'string' ? (column as ColumnType<T>).key as string : undefined
   ));
-  // HDD-TODO #326 — the switchover flag, derived rather than persisted:
+  // HDD-TODO #196 — the switchover flag, derived rather than persisted:
   // the table is on `fixed` exactly while a stored width exists for every
   // keyed column. See columnWidthsCoverAll for why that is also the whole
-  // migration story for pre-#326 partial maps, and why it self-heals.
+  // migration story for pre-#196 partial maps, and why it self-heals.
   const fixedLayout = columnWidthsCoverAll(columnKeys, opts.widths);
   // Exactly one column stays elastic under `fixed` so leftover width has
   // somewhere to go — the fill role From/To / spacer / SMS Body already
@@ -339,7 +339,7 @@ export function withColumnResize<T>(columns: ColumnsType<T>, opts: ColumnResizeO
     ? slackColumnKey(columns.map((column, i) => ({ key: columnKeys[i], width: (column as ColumnType<T>).width })))
     : undefined;
   // The explicit widths' total, accumulated below so it uses the SAME
-  // per-column rules the rendered widths do (notably: #327's floor clamp
+  // per-column rules the rendered widths do (notably: #197's floor clamp
   // applies to resizable columns only, so totalling the raw stored map
   // instead would over-report by the clamp delta on e.g. Review's 32px
   // flame column and push that error onto the slack column as a visible
@@ -382,7 +382,7 @@ export function withColumnResize<T>(columns: ColumnsType<T>, opts: ColumnResizeO
     const defaultWidth = typeof col.width === 'number' ? col.width : undefined;
     const prevOnHeaderCell = col.onHeaderCell;
     const prevOnCell = col.onCell;
-    // HDD-TODO #327 (finding 3) — a persisted width is captured at whatever
+    // HDD-TODO #197 (finding 3) — a persisted width is captured at whatever
     // the floor was *when it was saved*, but `minWidth` above is recomputed
     // fresh every render from the table's *current* `cellPaddingPx` (itself
     // live via useRowSpacingPx's event listener — see that hook's own
@@ -396,7 +396,7 @@ export function withColumnResize<T>(columns: ColumnsType<T>, opts: ColumnResizeO
 
     return {
       ...col,
-      // HDD-TODO #326 — the slack column is the one resizable column that
+      // HDD-TODO #196 — the slack column is the one resizable column that
       // must NOT carry an explicit width under `fixed`; it renders at
       // `scroll.x` minus every other column's width, which (since
       // `widthTotal` includes its own stored value) is exactly its stored
@@ -415,7 +415,7 @@ export function withColumnResize<T>(columns: ColumnsType<T>, opts: ColumnResizeO
         resizeCurrentWidth: currentWidth,
         resizeSeedWidths: seedFromHeaderRow,
         onResizeWidth: (w: number) => opts.onResizeWidth(key, w),
-        // HDD-TODO #326 — a column's "default" under `fixed` is NOT its own
+        // HDD-TODO #196 — a column's "default" under `fixed` is NOT its own
         // declared `width` (a hug column declares `width: 1`, which renders
         // as a 1px sliver) and must not be "no width at all" (that would
         // make it a second elastic column, and would drop the whole table
@@ -432,7 +432,7 @@ export function withColumnResize<T>(columns: ColumnsType<T>, opts: ColumnResizeO
           else opts.onResetWidth(key);
         },
       }),
-      // Half 2 of #324 (see ResizableHeaderCell's shrinkStyle comment) —
+      // Half 2 of #194 (see ResizableHeaderCell's shrinkStyle comment) —
       // the data `<td>` needs the same shrink-enabling style as the `<th>`,
       // or the body cell's own content keeps forcing the column wide even
       // once the header renders at the requested width (table-layout:
@@ -447,7 +447,7 @@ export function withColumnResize<T>(columns: ColumnsType<T>, opts: ColumnResizeO
         const prevTyped = prev as { style?: preact.JSX.CSSProperties; className?: string };
         return {
           ...prev,
-          // HDD-TODO #326 — see ResizableHeaderCell's matching comment;
+          // HDD-TODO #196 — see ResizableHeaderCell's matching comment;
           // same class, same gating, applied to the data <td> too since
           // table-layout: auto takes the max of a column's header AND body
           // cells when computing its intrinsic minimum.

@@ -42,7 +42,7 @@ describe('clampColumnWidth', () => {
   });
 });
 
-// HDD-TODO #327 (finding 4) — this was exported, commented, and tested here,
+// HDD-TODO #197 (finding 4) — this was exported, commented, and tested here,
 // but never actually called: ColumnResize.tsx's onPointerMove inlined
 // `clampColumnWidth(drag.startWidth + (e.clientX - drag.startX), minWidth)`
 // instead, an exact behavioral duplicate that could drift from this one and
@@ -69,7 +69,7 @@ describe('nextWidthFromKey', () => {
 
   // A sanity check that chaining nextWidthFromKey's own output back in as
   // the next call's currentWidth reaches the floor and clamps — this
-  // function's math was never the actual #324 bug (see resizeBaseWidth's
+  // function's math was never the actual #194 bug (see resizeBaseWidth's
   // test below for the real regression case), but it's worth pinning down
   // that the pure step function itself has no plateau of its own.
   it('repeated shrink gestures keep progressing toward the floor, then clamp', () => {
@@ -96,7 +96,7 @@ describe('resizeBaseWidth', () => {
     expect(resizeBaseWidth(undefined, 144)).toBe(144);
   });
 
-  // HDD-TODO #324 — the actual regression. A single-gesture test can't
+  // HDD-TODO #194 — the actual regression. A single-gesture test can't
   // catch a plateau: it never calls the function twice, so it can't tell
   // "progresses each time" apart from "always recomputes the same clamp
   // from a pinned base". This simulates the real bug precisely: a hug
@@ -189,11 +189,11 @@ describe('loadColumnWidths / saveColumnWidths', () => {
   });
 });
 
-// HDD-TODO #326 — the pure half of the auto -> fixed switchover. Both of
+// HDD-TODO #196 — the pure half of the auto -> fixed switchover. Both of
 // these are the things that break silently rather than loudly: an off-by-one
 // in the DOM-order mapping shifts every column's width by one position and
 // still renders a plausible-looking table, and a coverage predicate that is
-// too loose puts a user with a pre-#326 partial map straight into `fixed`
+// too loose puts a user with a pre-#196 partial map straight into `fixed`
 // with most columns unmanaged.
 describe('seedColumnWidths', () => {
   it('maps a header row 1:1 when there are no injected columns', () => {
@@ -227,7 +227,7 @@ describe('seedColumnWidths', () => {
 });
 
 describe('columnWidthsCoverAll', () => {
-  it('is false for a pre-#326 partial map — the migration guarantee', () => {
+  it('is false for a pre-#196 partial map — the migration guarantee', () => {
     expect(columnWidthsCoverAll(['status', 'amount', 'actions'], { status: 72 })).toBe(false);
   });
 
@@ -277,7 +277,7 @@ describe('injectedColumnWidthTotal', () => {
   });
 });
 
-// HDD-TODO #326 (owner's revision) — double-click stays a PER-COLUMN reset
+// HDD-TODO #196 (owner's revision) — double-click stays a PER-COLUMN reset
 // after the switchover, with the switchover-measured snapshot as each
 // column's default. The earlier shipped behaviour reverted the whole table,
 // which lost four deliberate widths when the user wanted to undo the fifth.
@@ -315,7 +315,7 @@ describe('widthsAfterResetToDefault', () => {
 
   it('returns undefined when the snapshot has no entry for that column', () => {
     // The two localStorage keys can diverge (blocked/partially cleared
-    // store); the caller falls back to the pre-#326 drop-the-entry path.
+    // store); the caller falls back to the pre-#196 drop-the-entry path.
     expect(widthsAfterResetToDefault({ status: 56 }, {}, 'status')).toBeUndefined();
     expect(widthsAfterResetToDefault({ status: 56 }, defaults, 'dateTime')).toBeUndefined();
   });
@@ -344,7 +344,7 @@ describe('column width defaults persistence', () => {
     expect(loadColumnWidthDefaults('history')).toEqual({});
   });
 
-  it('is empty for a pre-#326 install, so a partial widths map still reads as un-switched', () => {
+  it('is empty for a pre-#196 install, so a partial widths map still reads as un-switched', () => {
     // The migration guarantee, end to end: only the OLD key exists.
     saveColumnWidths('review', { status: 72 });
     expect(loadColumnWidths('review')).toEqual({ status: 72 });

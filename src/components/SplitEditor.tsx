@@ -5,7 +5,7 @@ import { PlusOutlined, CloseOutlined, ApartmentOutlined, LoadingOutlined, FileDo
 import { useIsMobile } from './useIsMobile.js';
 import { checkDraftSplit, isPositiveDecimal, addPart, halfOfTotal, type DraftSplitPart } from './split-amounts.js';
 
-// HDD-TODO #330 — the Review/History edit dialog's split-parts editor.
+// HDD-TODO #200 — the Review/History edit dialog's split-parts editor.
 // Renders in place of the single Category/Tags fields. Shared by
 // ReviewTable and HistoryTable so both dialogs stay identical.
 //
@@ -26,7 +26,7 @@ const SWAP_MS = 300;
 const SWAP_EASE = 'cubic-bezier(0.645, 0.045, 0.355, 1)';
 
 /**
- * HDD-TODO #330 — the Split / unsplit swap. ONE wrapper whose height animates
+ * HDD-TODO #200 — the Split / unsplit swap. ONE wrapper whose height animates
  * from the old content's height to the new content's (FLIP): the content is
  * swapped immediately, so only one block is ever in the layout (no two blocks
  * fighting over height, no overshoot), and the incoming content fades in.
@@ -226,7 +226,7 @@ export function SplitEditor({ total, currency, defaultNote, parts, onChange, onU
       </div>
       {/* Plain 1px rule in the app's border colour (var(--color-border), the same
           one ApiCallModal's cards/wells draw) between the heading row and Part 1.
-          ApiCallModal has no divider element to reuse — see the #330 report. */}
+          ApiCallModal has no divider element to reuse — see the #200 report. */}
       <div style={{ borderTop: '1px solid var(--color-border)', marginBottom: '12px' }} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {parts.map((part, i) => {
@@ -236,7 +236,7 @@ export function SplitEditor({ total, currency, defaultNote, parts, onChange, onU
             <div
               key={i}
               className="ak-list-card"
-              // HDD-TODO #330 — .ak-list-card's 10px vertical padding suits the
+              // HDD-TODO #200 — .ak-list-card's 10px vertical padding suits the
               // Settings cards' single text line (text has half-leading around
               // it). A part card ends in a bordered TextArea, so its visible
               // bottom inset is exactly the padding; 14px matches the

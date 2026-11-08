@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { TABLE_PAGE_SIZE } from './antd-theme.js';
 
-// HDD-TODO #341 — rows-per-page, remembered per browser. ONE key shared by
+// HDD-TODO #211 — rows-per-page, remembered per browser. ONE key shared by
 // Review and History (owner's call), so a size picked on either table is
 // what the other opens with. Read on that table's next load; no live
 // cross-tab sync. Both islands are client:only, so reading localStorage in

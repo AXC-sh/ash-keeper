@@ -1,4 +1,4 @@
-// HDD-TODO #224 — cross-island signal for the From/To table cells' new
+// HDD-TODO #155 — cross-island signal for the From/To table cells' new
 // "override this account" shortcut icon (AccountCell.tsx). ReviewTable/
 // HistoryTable and SettingsButton are three separate Preact roots
 // (client:only, no shared component tree), so a window CustomEvent is the

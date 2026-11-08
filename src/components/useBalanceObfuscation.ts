@@ -28,7 +28,7 @@ export function setBalanceObfuscation(next: boolean): void {
 }
 
 export function useBalanceObfuscation(): boolean {
-  // HDD-TODO #179 — see useRowSpacingPx's identical comment: every consumer
+  // HDD-TODO #119 — see useRowSpacingPx's identical comment: every consumer
   // (BalanceObfuscationToggle, the 4 data tables, SmsBodyModal,
   // ApiCallModal, SearchPalette) only ever mounts via a client:only="preact"
   // island, so there's no SSR render for a fixed default to protect

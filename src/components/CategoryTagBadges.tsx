@@ -2,8 +2,8 @@ import { EditOutlined } from '@ant-design/icons';
 import { parseTags } from '../lib/tags.js';
 import { draftSplitsFromJson } from './split-amounts.js';
 
-// Chat-originated (HDD-TODO #237, mockup approved before building): a
-// compact way to surface #229's category/tags on the Review/History row
+// Chat-originated (HDD-TODO #168, mockup approved before building): a
+// compact way to surface #160's category/tags on the Review/History row
 // itself without a new column — two small squares under the Amount value,
 // each showing only the first grapheme of its value (so an emoji-led name
 // like "🚗 Commute" collapses to 🚗), full text on hover/focus. An empty
@@ -25,7 +25,7 @@ import { draftSplitsFromJson } from './split-amounts.js';
 //
 // Hover also overlays a pencil-edit icon under an opaque ember fill,
 // covering the glyph — there's no room in a 24px square for AccountCell's
-// adjacent-icon pattern (HDD-TODO #178), so this swaps in place instead.
+// adjacent-icon pattern (HDD-TODO #118), so this swaps in place instead.
 // Real CSS :hover (global.css's .ak-category-tag-badge-edit-icon rules),
 // not inline styles — an inline style on the same property would block a
 // stylesheet :hover rule from ever applying, see
@@ -116,7 +116,7 @@ const emptyBadgeStyle: preact.JSX.CSSProperties = {
 export function CategoryTagBadges({ category, tags, splits, onCategoryClick, onTagsClick }: {
   category: string | null;
   tags: string | null;
-  // HDD-TODO #330 — raw JSON SplitPart[]; when it parses to >= 2 parts the
+  // HDD-TODO #200 — raw JSON SplitPart[]; when it parses to >= 2 parts the
   // single category/tags pair is replaced by one category square per part
   // plus a "Split ×N" chip (each part's tags are in the tooltips).
   splits?: string | null;

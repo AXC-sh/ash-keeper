@@ -1,4 +1,4 @@
-// Item #34 — every native <select> in the app rendered its chevron flush
+// Item #33 — every native <select> in the app rendered its chevron flush
 // against the box's right edge. `padding-right` alone doesn't fix this: it
 // only pushes the *text*, never the browser-drawn arrow, which the UA
 // paints in its own reserved area regardless of CSS padding. The only way

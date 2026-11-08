@@ -30,7 +30,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   // Load staged rows with their type's autoApprove setting. previewDuplicate
-  // is no longer selected here (HDD-TODO #165 code review) — the commit-time
+  // is no longer selected here (HDD-TODO #105 code review) — the commit-time
   // liveDuplicateKeys check below authoritatively replaces it, so the stale
   // staging-time flag is never read.
   const staged = db
@@ -46,7 +46,7 @@ export const POST: APIRoute = async ({ request }) => {
     .where(and(inArray(messages.id, ids), eq(messages.status, 'staged')))
     .all();
 
-  // HDD-TODO #165 — re-check duplicate status live at commit time rather
+  // HDD-TODO #105 — re-check duplicate status live at commit time rather
   // than trusting the previewDuplicate flag frozen at staging time: two
   // overlapping bulk-import batches staged before either commits can both
   // show previewDuplicate:false for the same underlying SMS, and committing
@@ -98,10 +98,10 @@ export const POST: APIRoute = async ({ request }) => {
 
         // Auto-tag rules — every other status-transition path that lands a message
         // in auto_approved/pending_review seeds category/tags afterward;
-        // bulk-import commit is the one that gets forgotten (HDD-TODO #166
+        // bulk-import commit is the one that gets forgotten (HDD-TODO #106
         // is the direct precedent — it was the one path that skipped the
         // then-existing resolveBaseAmount enrichment step, since removed
-        // with track_available_balance in #236). Seeding must land inside
+        // with track_available_balance in #167). Seeding must land inside
         // this transaction so a thrown error rolls the category/tags write
         // back together with the status update, rather than leaving a seeded
         // row that claims to be `staged`.

@@ -53,7 +53,7 @@ function CopyButton({ value }: { value: string }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
     } else {
-      // HDD-TODO #189 — copyToClipboard() already tried the legacy
+      // HDD-TODO #129 — copyToClipboard() already tried the legacy
       // execCommand fallback; if it still failed there's genuinely nothing
       // left to try, so say so instead of leaving the click looking like it
       // did nothing (the original bug report). The value stays visible and
@@ -98,7 +98,7 @@ export function isShortKvpValue(value: string): boolean {
 // Two-column base grid — short (half-width) entries take one column,
 // long (full-width) entries span both via KvpCard's own gridColumn. Used
 // only by the fixed Bank/Message-type/Matched-type metadata blocks
-// (ApiCallModal, SmsBodyModal) — HDD-TODO #60 explicitly keeps those
+// (ApiCallModal, SmsBodyModal) — HDD-TODO #59 explicitly keeps those
 // "current special-cased layout untouched" rather than folding them into
 // the wider 3-column grid below.
 export const KVP_GRID_STYLE: preact.JSX.CSSProperties = {
@@ -108,7 +108,7 @@ export const KVP_GRID_STYLE: preact.JSX.CSSProperties = {
   marginBottom: '10px',
 };
 
-// HDD-TODO #60 — the generic, dynamic-entry grids (ApiCallModal's
+// HDD-TODO #59 — the generic, dynamic-entry grids (ApiCallModal's
 // KeyValueGrid, SmsBodyModal's ParsedFieldsGrid) use 3 columns instead of
 // 2; short entries take one column of three ("half" is now really a
 // third), long entries still span the full row via gridColumn: '1 / -1'.
@@ -141,7 +141,7 @@ export function KvpCard({ label, labelTitle, value, children, half, dir = 'auto'
     <div
       className="ak-kvp-card"
       style={{
-        // HDD-TODO #85 — background/box-shadow now match SmsBodyWell.tsx's
+        // HDD-TODO #84 — background/box-shadow now match SmsBodyWell.tsx's
         // "well" treatment (same #0a0908 fill, same inset shadow) instead of
         // a bare border on the modal's own background. Ticket's own wording
         // was "try it and see how that looks" — kept after checking it reads
@@ -169,7 +169,7 @@ export function KvpCard({ label, labelTitle, value, children, half, dir = 'auto'
       >
         {label}
       </div>
-      {/* HDD-TODO #58 — copy button sits on the value's line, not the
+      {/* HDD-TODO #57 — copy button sits on the value's line, not the
           label's; value/children and the button share this row, min-width:0
           on the value's wrapper so a long value still truncates instead of
           pushing the button out of the card. */}

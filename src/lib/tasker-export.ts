@@ -13,6 +13,12 @@
 // hardcoded values were deliberately NOT carried over; Ashkeeper forwards
 // raw SMS to its own webhook and classifies/reviews/posts server-side.
 //
+// HDD-TODO #253: payload building and the retry task now mirror the
+// owner's proven on-device project (JSON.stringify JavaScriptlet, %PAYLOAD,
+// queue lines in ashkeeper_failed.json, tolerant retry cleanup). That also
+// resolves the idx/op-6 last-entry concern below: the loop bound is
+// %failedq(#)+1.
+//
 // Known residual risks, flagged rather than silently assumed away — see the
 // PR/chat summary for the full list (the retry loop's idx=1 + op-6 "<" check
 // possibly dropping the last queued entry each run, and whether Tasker's
@@ -152,17 +158,28 @@ export interface TaskerExportOptions {
   screenDmetric?: string;
 }
 
-const DEFAULT_QUEUE_FILE_PATH = 'Tasker/ashkeeper/ashkeeper_failed.txt';
+const DEFAULT_QUEUE_FILE_PATH = 'Tasker/ashkeeper/ashkeeper_failed.json';
 const TASKER_VERSION = '6.6.20';
 
 function escapeXml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function payloadTemplate(bankSlug: string): string {
-  // Built via literal Tasker variable substitution inside a plain string,
-  // not a JSON serializer — a Tasker constraint (§8.3), not a preference.
-  return `{"bank":"${bankSlug}","ts":"%TXDATETIME","sms":"%smsbody"}`;
+// HDD-TODO #253 — the webhook body is built by JSON.stringify inside a Tasker
+// JavaScriptlet (proven on the owner's device), never by substituting %smsbody
+// into a hand-written JSON string: SMS containing a double quote made that
+// invalid JSON. The result lives in %PAYLOAD; HTTP bodies and queue lines use it.
+function actionBuildPayloadJs(bankSlug: string): string {
+  const { sr } = nextActionSr();
+  const js = `setGlobal("PAYLOAD", JSON.stringify({bank: ${JSON.stringify(bankSlug)}, ts: global("TXDATETIME"), sms: smsbody}));`;
+  return `<Action sr="${sr}" ve="7">
+<code>129</code>
+<label>Build payload</label>
+<Str sr="arg0" ve="3">${escapeXml(js)}</Str>
+<Str sr="arg1" ve="3"/>
+<Int sr="arg2" val="1"/>
+<Int sr="arg3" val="45"/>
+</Action>`;
 }
 
 function headersBlock(clientId: string | undefined, clientSecret: string | undefined): string {
@@ -367,15 +384,100 @@ function actionReadFileToArray(path: string, varName: string): string {
 </Action>`;
 }
 
-function actionClearFile(path: string): string {
+// Truncates the queue: Write File, Append off, content a single real newline
+// (mirrors the reference). Add Newline off since the content already is one.
+function actionTruncateFile(path: string): string {
   const { sr } = nextActionSr();
   return `<Action sr="${sr}" ve="7">
 <code>410</code>
 <label>Clear queue file</label>
 <Str sr="arg0" ve="3">${escapeXml(path)}</Str>
-<Str sr="arg1" ve="3"/>
+<Str sr="arg1" ve="3">
+</Str>
 <Int sr="arg2" val="0"/>
 <Int sr="arg3" val="0"/>
+</Action>`;
+}
+
+function actionVarClearPattern(pattern: string): string {
+  const { sr } = nextActionSr();
+  return `<Action sr="${sr}" ve="7">
+<code>549</code>
+<label>Clear any residual queues</label>
+<Str sr="arg0" ve="3">${escapeXml(pattern)}</Str>
+<Int sr="arg1" val="1"/>
+<Int sr="arg2" val="0"/>
+<Int sr="arg3" val="0"/>
+</Action>`;
+}
+
+// Stop (code 137) when lhs op rhs holds. Ops: 0 = equals, 13 = isn't set.
+function actionStopIf(lhs: string, op: number, rhs: string): string {
+  const { sr } = nextActionSr();
+  return `<Action sr="${sr}" ve="7">
+<code>137</code>
+<Int sr="arg0" val="0"/>
+<Str sr="arg1" ve="3"/>
+<ConditionList sr="if">
+<Condition sr="c0" ve="3">
+<lhs>${escapeXml(lhs)}</lhs>
+<op>${op}</op>
+<rhs>${escapeXml(rhs)}</rhs>
+</Condition>
+</ConditionList>
+</Action>`;
+}
+
+// Tolerant per-line cleanup of the queue (verbatim from the owner's working
+// project): split lines, trim incl. U+00A0, drop the trailing comma, JSON.parse,
+// regex fallback for legacy lines with unescaped quotes, re-stringify.
+export const RETRY_CLEAN_QUEUE_JS = String.raw`var out = [];
+failedq.split("\n").forEach(function(line){
+  line = line.replace(/^[\s\u00A0]+|[\s\u00A0]+$/g, "").replace(/,$/, "");
+  if (!line) return;
+  var e;
+  try { e = JSON.parse(line); }
+  catch (x) {
+    var m = line.match(/^\{"bank":"([^"]*)","ts":"([^"]*)","sms":"([\s\S]*)"\}$/);
+    if (!m) return;
+    e = {bank: m[1], ts: m[2], sms: m[3]};
+  }
+  out.push(JSON.stringify(e));
+});
+setGlobal("CLEANQ", out.join("\n"));
+setGlobal("QCOUNT", out.length);`;
+
+function actionCleanQueueJs(): string {
+  const { sr } = nextActionSr();
+  return `<Action sr="${sr}" ve="7">
+<code>129</code>
+<label>Clean queue lines</label>
+<Str sr="arg0" ve="3">${escapeXml(RETRY_CLEAN_QUEUE_JS)}</Str>
+<Str sr="arg1" ve="3"/>
+<Int sr="arg2" val="1"/>
+<Int sr="arg3" val="45"/>
+</Action>`;
+}
+
+function actionVariableSplitNewline(varName: string): string {
+  const { sr } = nextActionSr();
+  return `<Action sr="${sr}" ve="7">
+<code>590</code>
+<label>Split on a real newline</label>
+<Str sr="arg0" ve="3">${escapeXml(varName)}</Str>
+<Str sr="arg1" ve="3">
+</Str>
+<Int sr="arg2" val="0"/>
+<Int sr="arg3" val="0"/>
+</Action>`;
+}
+
+function actionArraySquash(varName: string): string {
+  const { sr } = nextActionSr();
+  return `<Action sr="${sr}" ve="7">
+<code>369</code>
+<Str sr="arg0" ve="3">${escapeXml(varName)}</Str>
+<Int sr="arg1" val="13"/>
 </Action>`;
 }
 
@@ -412,14 +514,14 @@ function actionGotoIfLess(lhs: string, rhs: string, targetPosition: number, labe
 
 function buildEntryPointTask(taskId: number, bank: TaskerExportBank, webhookUrl: string, headers: string, queueFilePath: string): string {
   resetActions();
-  const payload = payloadTemplate(bank.slug);
   const actions = [
     actionVarSet('%smsbody', '%SMSRB'),
     actionSetDateTimeNowJs(),
     actionSanitizeNewlines('%smsbody'),
-    actionHttpPost(webhookUrl, headers, payload),
+    actionBuildPayloadJs(bank.slug),
+    actionHttpPost(webhookUrl, headers, '%PAYLOAD'),
     actionIfHttpFailed(),
-    actionAppendToQueueFile(queueFilePath, payload),
+    actionAppendToQueueFile(queueFilePath, '%PAYLOAD,'),
     actionEndIf(),
   ].join('\n');
   const now = Date.now();
@@ -456,16 +558,21 @@ function buildEntryPointProfile(profileId: number, taskId: number, bank: TaskerE
 
 function buildRetryTask(taskId: number, webhookUrl: string, headers: string, queueFilePath: string): string {
   resetActions();
-  const readAction = actionReadFileToArray(queueFilePath, '%failedq');
-  const clearAction = actionClearFile(queueFilePath);
-  // idx starts at 1 and the subscript is plain %failedq(%idx) — deliberately
-  // matching the reference exactly (§8.3 residual-risk note at the top of
-  // this file), not "corrected" to %idx+1 arithmetic in the subscript. That
-  // would depend on an unverified Tasker feature (subscript arithmetic); the
-  // reference's idx=1 + plain-subscript form is proven on the user's device.
-  // The op-6 "<" loop-continue check below may or may not drop the last
-  // queued entry each retry run — flagged to the user, not silently changed.
-  const initIdx = actionVarSet('%idx', '1');
+  // HDD-TODO #253 — mirrors the owner's proven retry task: clean the queue
+  // tolerantly, truncate, then replay each line. idx starts at 1 and the loop
+  // continues while %idx < %failedq(#)+1, so the last entry is visited too.
+  const prelude = [
+    actionVarClearPattern('%failedq*'),
+    actionReadFileToArray(queueFilePath, '%failedq'),
+    actionStopIf('%failedq', 13, ''),
+    actionCleanQueueJs(),
+    actionStopIf('%QCOUNT', 0, '0'),
+    actionVarSet('%failedq', '%CLEANQ'),
+    actionVariableSplitNewline('%failedq'),
+    actionArraySquash('%failedq'),
+    actionTruncateFile(queueFilePath),
+    actionVarSet('%idx', '1'),
+  ];
   const loopStart = nextActionSr();
   const loopStartAction = `<Action sr="${loopStart.sr}" ve="7">
 <code>547</code>
@@ -478,18 +585,16 @@ function buildRetryTask(taskId: number, webhookUrl: string, headers: string, que
 <Int sr="arg5" val="3"/>
 <Int sr="arg6" val="1"/>
 </Action>`;
-  const postAction = actionHttpPost(webhookUrl, headers, '%current_entry');
-  const ifFailed = actionIfHttpFailed();
-  const requeue = actionAppendToQueueFile(queueFilePath, '%current_entry');
-  const endIf = actionEndIf();
-  const increment = actionVariableAddOne('%idx');
-  // loopStart.index is 0-based (matches its own sr="act<N>"); the reference
-  // proves Goto's arg1 is 1-based, so +1 here — see actionGotoIfLess above.
-  const gotoLoop = actionGotoIfLess('%idx', '%failedq(#)', loopStart.index + 1, 'LOOP_START');
-
   const actions = [
-    readAction, clearAction, initIdx, loopStartAction, postAction,
-    ifFailed, requeue, endIf, increment, gotoLoop,
+    ...prelude,
+    loopStartAction,
+    actionHttpPost(webhookUrl, headers, '%current_entry'),
+    actionIfHttpFailed(),
+    actionAppendToQueueFile(queueFilePath, '%current_entry,'),
+    actionEndIf(),
+    actionVariableAddOne('%idx'),
+    // loopStart.index is 0-based (matches its own sr="act<N>"); Goto's arg1 is 1-based.
+    actionGotoIfLess('%idx', '%failedq(#)+1', loopStart.index + 1, 'LOOP_START'),
   ].join('\n');
   const now = Date.now();
   return `<Task sr="task${taskId}">

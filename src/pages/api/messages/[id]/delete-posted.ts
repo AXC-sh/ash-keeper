@@ -8,7 +8,7 @@ import {
 import { FireflyPostError, fireflyStatusHeader } from '../../../../lib/firefly.js';
 import { parseMessageId } from '../../../../lib/api-params.js';
 
-// HDD-TODO #157 — deletes an already-posted transaction from Firefly and
+// HDD-TODO #97 — deletes an already-posted transaction from Firefly and
 // marks the local row 'deleted' (kept, not hard-removed — see delete.ts for
 // the unrelated hard-delete used on never-posted rows). No request body:
 // the confirmation gate (type-to-confirm, money-adjacent) is a UI-side

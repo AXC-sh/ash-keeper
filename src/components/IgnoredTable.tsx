@@ -29,7 +29,7 @@ import { ResizableHeaderCell, withColumnResize } from './ColumnResize.jsx';
 // "SMS Body" column is the same real (non-icon) exclusion case.
 const RESIZE_EXCLUDED_KEYS = new Set(['smsBodyPreview']);
 
-// HDD-TODO #203 — mobile-only filter chips. Only the two filterable columns
+// HDD-TODO #143 — mobile-only filter chips. Only the two filterable columns
 // this table has; each entry's `key` matches the column key below, and every
 // other detail (options, control, match predicate) is read off that column.
 const MOBILE_FILTERS: MobileFilterDef[] = [
@@ -44,7 +44,7 @@ interface Message {
   smsBody: string;
   source: string;
   typeName: string | null;
-  // HDD-TODO #176 — usually null (ignored rows rarely matched a type before
+  // HDD-TODO #116 — usually null (ignored rows rarely matched a type before
   // being ignored), but present at runtime whenever it did, so
   // DiagnoseMatchModal can default its type picker like it does elsewhere.
   typeId: number | null;
@@ -63,7 +63,7 @@ interface Message {
   extractedToAccount: string | null;
   extractedDate: string | null;
   extractedTime: string | null;
-  // HDD-TODO #42 — needed so the new SMS Body column can mask literal
+  // HDD-TODO #41 — needed so the new SMS Body column can mask literal
   // amount/balance substrings the same way SmsBodyModal does. Always null
   // for ignored rows today (nothing's been extracted yet — see the comment
   // on the other extracted* fields above), so the masking call below is
@@ -93,15 +93,15 @@ export function IgnoredTable({ initialMessages }: Props) {
   useRemoveSkeleton();
   const cellPaddingPx = useRowSpacingPx();
   const fontSizePx = useFontSizePx();
-  // #205 — buildAmoledTheme() was called fresh on every render (same
-  // uncached-object antd-cssinjs cost as #204's FireflyAccountSelect fix).
+  // #145 — buildAmoledTheme() was called fresh on every render (same
+  // uncached-object antd-cssinjs cost as #144's FireflyAccountSelect fix).
   const theme = useMemo(() => buildAmoledTheme(cellPaddingPx, fontSizePx), [cellPaddingPx, fontSizePx]);
   const { highlightedId } = useJumpToRow();
   const [modal, modalContextHolder] = Modal.useModal();
   // HDD-TODO #23 — see ReviewTable.tsx's identical wiring.
   const {
     widths: columnWidths, setWidth: setColumnWidth, resetWidth: resetColumnWidth,
-    // HDD-TODO #326 — the table-layout: auto -> fixed switchover, and
+    // HDD-TODO #196 — the table-layout: auto -> fixed switchover, and
     // double-click-to-reset's switched-table variant (restores one column
     // to its switchover-measured width).
     seedWidths: seedColumnWidths, resetToDefaultWidth: resetColumnToDefaultWidth,
@@ -113,7 +113,7 @@ export function IgnoredTable({ initialMessages }: Props) {
     try {
       res = await fetch('/api/messages?status=ignored');
     } catch (err) {
-      // #211 — a network-level failure (dropped connection, dev-server
+      // #151 — a network-level failure (dropped connection, dev-server
       // reload mid-request) makes fetch() reject outright rather than
       // resolve with a bad status — must be caught separately from the
       // res.ok branch below, or it throws uncaught and skips the toast.
@@ -156,7 +156,7 @@ export function IgnoredTable({ initialMessages }: Props) {
     }
   }
 
-  // HDD-TODO #209 — extracted so the mobile-only Delete item added to the
+  // HDD-TODO #149 — extracted so the mobile-only Delete item added to the
   // mini-⋮ menu can call the exact same confirm dialog the visible Delete
   // button already triggers, instead of a second copy of this config.
   function confirmDelete(msg: Message) {
@@ -176,7 +176,7 @@ export function IgnoredTable({ initialMessages }: Props) {
   );
 
   // Filter list must match what the column actually renders (typeName,
-  // falling back to bankSlug) — see HDD-TODO #156. Filtering on bankSlug
+  // falling back to bankSlug) — see HDD-TODO #96. Filtering on bankSlug
   // alone only ever offered bank names, never real message types.
   const typeFilters = [...new Set(rows.map((m) => m.typeName ?? m.bankSlug))]
     .sort()
@@ -190,7 +190,7 @@ export function IgnoredTable({ initialMessages }: Props) {
       // HDD-TODO #3 — see TriageTable.tsx's identical column for the full
       // explanation (rc-table auto-layout: `width` here is a floor, not a
       // target; unset-`width` columns absorb the leftover space).
-      // #3/#42 follow-up — see ReviewTable.tsx's identical Message Type
+      // #3/#41 follow-up — see ReviewTable.tsx's identical Message Type
       // column for why: two-word header + sort/filter icons wrapped at the
       // bare `width: 1` floor; onHeaderCell nowrap plus a small width bump
       // fixes it.
@@ -200,7 +200,7 @@ export function IgnoredTable({ initialMessages }: Props) {
       sorter: (a, b) => a.bankSlug.localeCompare(b.bankSlug),
       filters: typeFilters,
       onFilter: (value, msg) => (msg.typeName ?? msg.bankSlug) === value,
-      // HDD-TODO #83 — MANUAL Tag moved to SmsBodyModal's Source KVP card.
+      // HDD-TODO #82 — MANUAL Tag moved to SmsBodyModal's Source KVP card.
       render: (_, msg) => (
         <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.3 }}>
           <span>{msg.typeName ?? msg.bankSlug}</span>
@@ -213,7 +213,7 @@ export function IgnoredTable({ initialMessages }: Props) {
       dataIndex: 'smsTs',
       key: 'dateTime',
       align: 'right',
-      // #3/#42 follow-up — see ReviewTable.tsx's identical Date/Time column
+      // #3/#41 follow-up — see ReviewTable.tsx's identical Date/Time column
       // for why: multi-word header + sort icon wrapped at the bare
       // `width: 1` floor.
       width: 100,
@@ -232,7 +232,7 @@ export function IgnoredTable({ initialMessages }: Props) {
       ),
     },
     {
-      // HDD-TODO #42 — the only column in this table left with no explicit
+      // HDD-TODO #41 — the only column in this table left with no explicit
       // `width` (see antd-table-hug-vs-fill-columns skill): it replaces the
       // old trailing spacer column as the fill sink now that there's real
       // content to put there. Every other column here keeps its `width: 1`
@@ -265,7 +265,7 @@ export function IgnoredTable({ initialMessages }: Props) {
         <span style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px' }}>
           {/* HDD-TODO — merged in from the removed standalone View SMS
               column; leftmost control in the Actions group.
-              HDD-TODO #307 — mobile: hidden here, moved to sit beside the SMS
+              HDD-TODO #177 — mobile: hidden here, moved to sit beside the SMS
               Body text itself (MobileCardList's smsBodyPreview special case,
               wired via `onViewSms` below) so it isn't duplicated between the
               body block and this Actions row. Desktop keeps it unconditionally. */}
@@ -278,7 +278,7 @@ export function IgnoredTable({ initialMessages }: Props) {
           >
             Unignore
           </Button>
-          {/* HDD-TODO #209 — mobile: hidden, moved into the mini-⋮ below,
+          {/* HDD-TODO #149 — mobile: hidden, moved into the mini-⋮ below,
               reusing the exact same modal.confirm(...doDelete(msg.id))
               call unchanged. Desktop keeps this exactly as before. */}
           {!isMobile && (
@@ -292,7 +292,7 @@ export function IgnoredTable({ initialMessages }: Props) {
               Delete
             </Button>
           )}
-          {/* HDD-TODO #176 — this table had no ⋮ menu at all before (a flat
+          {/* HDD-TODO #116 — this table had no ⋮ menu at all before (a flat
               Button row); Diagnose match is diagnostic, not an action on the
               row's own lifecycle, so it doesn't belong mixed into those two
               existing buttons — added as a small Dropdown alongside them
@@ -300,7 +300,7 @@ export function IgnoredTable({ initialMessages }: Props) {
               for visual consistency across tables. */}
           <Dropdown
             trigger={['click']}
-            // HDD-TODO #179 — see ReviewTable's identical Dropdown for why:
+            // HDD-TODO #119 — see ReviewTable's identical Dropdown for why:
             // this rightmost Actions-column ⋮ needs an explicit placement
             // rather than antd's default bottomLeft + post-layout
             // autoAdjustOverflow correction.
@@ -308,7 +308,7 @@ export function IgnoredTable({ initialMessages }: Props) {
             menu={{
               items: [
                 { key: 'diagnose', label: 'Diagnose match', icon: <BugOutlined /> },
-                // HDD-TODO #209 — mobile only: Delete, reusing the exact
+                // HDD-TODO #149 — mobile only: Delete, reusing the exact
                 // same modal.confirm(...doDelete(msg.id)) the now-hidden
                 // visible Delete button above already calls. The View SMS
                 // entry that used to live here was removed (coordinator
@@ -344,12 +344,12 @@ export function IgnoredTable({ initialMessages }: Props) {
     onResetToDefaultWidth: resetColumnToDefaultWidth,
     excludeKeys: RESIZE_EXCLUDED_KEYS,
   });
-  // HDD-TODO #326 — `columns` stays the name the <Table> reads; the
+  // HDD-TODO #196 — `columns` stays the name the <Table> reads; the
   // sibling scroll.x / tableLayout / selection-width values travel with
   // it because all four only make sense together (see ColumnResizeResult).
   const desktopColumns = desktopResize.columns;
 
-  // HDD-TODO #203 — desktop's <Table dataSource={rows}> is untouched and
+  // HDD-TODO #143 — desktop's <Table dataSource={rows}> is untouched and
   // keeps filtering internally through antd's own uncontrolled state; only
   // the mobile card list consumes these locally-filtered rows.
   const { chips, filteredRows } = useMobileFilterChips(rows, columns, MOBILE_FILTERS, isMobile);
@@ -380,7 +380,7 @@ export function IgnoredTable({ initialMessages }: Props) {
             pagination={{ defaultPageSize: TABLE_PAGE_SIZE }}
             onRow={onRowElevation}
             rowClassName={(msg: Message) => (highlightedId === msg.id ? 'ak-row-highlight' : '')}
-            // HDD-TODO #326 — 'max-content' until this table's first
+            // HDD-TODO #196 — 'max-content' until this table's first
             // resize, then the explicit widths' pixel total; see
             // ColumnResizeResult. Still always set, so the table scrolls
             // within itself instead of blowing out the page

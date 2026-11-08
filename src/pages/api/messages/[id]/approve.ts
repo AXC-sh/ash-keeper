@@ -3,9 +3,11 @@ import {
   approveMessage,
   MessageNotFoundError,
   MessageNotReviewableError,
+  MessagePostInProgressError,
   FireflyNotConfiguredError,
   FireflyPostFailedError,
   MissingBaseAmountError,
+  DirectionUndecidableError,
 } from '../../../../lib/actions.js';
 import { parseMessageId } from '../../../../lib/api-params.js';
 
@@ -23,16 +25,19 @@ export const POST: APIRoute = async ({ params }) => {
     if (err instanceof MessageNotFoundError) {
       return new Response('Message not found', { status: 404 });
     }
-    if (err instanceof MessageNotReviewableError) {
+    if (err instanceof MessageNotReviewableError || err instanceof MessagePostInProgressError) {
       return new Response(err.message, { status: 409 });
     }
     if (err instanceof FireflyNotConfiguredError) {
       return new Response('Firefly is not configured', { status: 503 });
     }
     if (err instanceof MissingBaseAmountError) {
-      // HDD-TODO #167 — was falling through to the generic 500 below,
+      // HDD-TODO #107 — was falling through to the generic 500 below,
       // hiding a real, user-actionable condition (needs a manual base
       // amount per §7.7) behind "Internal server error".
+      return new Response(err.message, { status: 409 });
+    }
+    if (err instanceof DirectionUndecidableError) {
       return new Response(err.message, { status: 409 });
     }
     if (err instanceof FireflyPostFailedError) {

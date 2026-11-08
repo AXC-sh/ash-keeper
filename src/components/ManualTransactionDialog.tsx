@@ -5,11 +5,12 @@ import { SendOutlined, PlusOutlined, CloseOutlined } from '@ant-design/icons';
 import { useIsMobile } from './useIsMobile.js';
 import { useSwipeToClose } from './useSwipeToClose.js';
 import { FireflyAccountSelect, type AccountFieldValue } from './FireflyAccountSelect.jsx';
-import { useFireflyCategories, useFireflyTags } from './useFireflyCategoriesAndTags.js';
+import { pickedId } from './staged-accounts.js';
+import { useFireflyCategories, useFireflyTags, rememberFireflyCategoryAndTags } from './useFireflyCategoriesAndTags.js';
 import { parseTags } from '../lib/tags.js';
 import type { ManualTxTemplate } from '../lib/manual-row.js';
 
-// HDD-TODO #347 — hand-entered transaction (cash, no SMS) that skips the
+// HDD-TODO #217 — hand-entered transaction (cash, no SMS) that skips the
 // parser: POST /api/manual-transactions. `template` pre-fills the form (still
 // fully editable); null opens it empty. Date/time always open at "now".
 
@@ -121,6 +122,9 @@ export function ManualTransactionDialog({ template, onClose }: {
           direction,
           fromAccount: fromName,
           toAccount: toName,
+          // #262 — the picked accounts' ids, so a same-named account of another kind can't be hit.
+          fromAccountId: pickedId(from),
+          toAccountId: pickedId(to),
           amount: amount.trim(),
           currency: foreign ? currency : null,
           baseAmount: foreign ? baseAmount.trim() : null,
@@ -136,6 +140,7 @@ export function ManualTransactionDialog({ template, onClose }: {
       });
       // 400/409 bodies are text/plain.
       if (!res.ok) { setError(await res.text()); return; }
+      rememberFireflyCategoryAndTags(category, tags);
       setResult(await res.json());
     } catch (err) {
       setError(String(err));
@@ -285,7 +290,7 @@ export function ManualTransactionDialog({ template, onClose }: {
           options={fireflyCategories.map((c) => ({ value: c }))}
           onChange={(v: string) => setCategory(v)}
           onFocus={() => setCategoryFocusValue(category)}
-          // Same on-focus short-circuit as the Edit popup (#237 round 7).
+          // Same on-focus short-circuit as the Edit popup (#168 round 7).
           filterOption={(input: string, option?: { value: string }) =>
             input === categoryFocusValue || (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
           style={{ width: '100%' }}

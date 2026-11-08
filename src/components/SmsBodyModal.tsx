@@ -9,7 +9,7 @@ import { KvpCard, KVP_GRID_STYLE, KVP_GRID_STYLE_WIDE, isShortKvpValue } from '.
 interface Props {
   open: boolean;
   onClose: () => void;
-  // HDD-TODO #54 — Ashkeeper's own message id, shown as a chip in the title
+  // HDD-TODO #53 — Ashkeeper's own message id, shown as a chip in the title
   // row regardless of whether the message has been posted to Firefly yet
   // (ApiCallModal's "Ashkeeper ID" KVP row only exists once a request has
   // actually been sent, since it's read out of the request/response JSON —
@@ -23,7 +23,7 @@ interface Props {
   // message's status maps to a table on the page currently open — jumping
   // to a row on a different page isn't supported (no cross-page nav here).
   onJumpToRow?: () => void;
-  // HDD-TODO #87 — mirrors ApiCallModal's own "Bank" KvpCard (its Bank +
+  // HDD-TODO #86 — mirrors ApiCallModal's own "Bank" KvpCard (its Bank +
   // Message type sit side-by-side in the same fixed metadata row); this
   // modal never had a Bank card in any caller at all, not only History as
   // the ticket described — dispatched as a History-only gap, but tracing
@@ -37,7 +37,7 @@ interface Props {
   // data at all, in which case the section is omitted rather than showing
   // a misleading "no match" line.
   typeName?: string | null;
-  // HDD-TODO #83 — replaces the "MANUAL" Tag that used to sit in the
+  // HDD-TODO #82 — replaces the "MANUAL" Tag that used to sit in the
   // Message Type column of every table (Review/History/Triage/Ignored).
   // Optional, same reasoning as typeName: not every future caller may pass
   // it. Humanized to a full label (Webhook/Bulk import/Manual entry) rather
@@ -101,10 +101,10 @@ function ParsedFieldsGrid({ entries }: { entries: [string, string][] }) {
   return (
     <div style={{ ...KVP_GRID_STYLE_WIDE, marginBottom: '14px' }}>
       {entries.map(([label, value]) => (
-        // HDD-TODO #59 (superseded by #84) — Date used to always get the
+        // HDD-TODO #58 (superseded by #83) — Date used to always get the
         // full row so a longer time/offset value could never be clipped by
         // a narrow column; TruncatedValue's tap-to-reveal Popover (#24,
-        // added after #59) already covers that case, so #84 gives Date a
+        // added after #58) already covers that case, so #83 gives Date a
         // single (1-of-3) column like everything else instead.
         <KvpCard key={label} label={label} value={value} half={label === 'Date' || isShortKvpValue(value)} />
       ))}
@@ -135,7 +135,7 @@ const SOURCE_LABEL: Record<string, string> = {
   webhook: 'Webhook',
   bulk_import: 'Bulk import',
   manual: 'Manual entry',
-  manual_tx: 'Manual transaction', // HDD-TODO #347
+  manual_tx: 'Manual transaction', // HDD-TODO #217
 };
 
 // Falls back to the raw value itself for anything not in the map above,
@@ -145,7 +145,7 @@ function sourceLabel(source: string): string {
   return SOURCE_LABEL[source] ?? source;
 }
 
-// HDD-TODO #86 — the desktop (Modal) path renders its own close button
+// HDD-TODO #85 — the desktop (Modal) path renders its own close button
 // instead of relying on antd's default `closable` icon. antd's default is
 // absolutely positioned using a *computed* header height (fontSize/
 // lineHeight/padding tokens), not the actual rendered height of our custom
@@ -180,7 +180,7 @@ export function SmsBodyModal({
   extractedAvailableBalance, tokenValues,
 }: Props) {
   const isMobile = useIsMobile();
-  const swipeScopeClass = useSwipeToClose(isMobile && open, onClose); // HDD-TODO #50
+  const swipeScopeClass = useSwipeToClose(isMobile && open, onClose); // HDD-TODO #49
   const obfuscateBalance = useBalanceObfuscation();
   // Known literal amount/balance substrings for this message — both are
   // verbatim regex capture-group text out of the body itself (see
@@ -188,10 +188,10 @@ export function SmsBodyModal({
   // and never touches an account/card number or date in the same text.
   const knownAmounts = [extractedAmount, extractedAvailableBalance];
 
-  // HDD-TODO #86 — rewrite of what used to be a single `title` block shared
+  // HDD-TODO #85 — rewrite of what used to be a single `title` block shared
   // (via the Modal/Drawer `title` prop) between desktop and mobile. Two
   // separate bugs traced back to that sharing:
-  //   (a) the #55 divider (borderBottom/paddingBottom below) duplicated
+  //   (a) the #54 divider (borderBottom/paddingBottom below) duplicated
   //       antd's own built-in Drawer header border — `.ant-drawer-header`
   //       always renders one (colorSplit), regardless of theme, unlike
   //       Modal's header which has none in this app's non-wireframe theme.
@@ -216,7 +216,7 @@ export function SmsBodyModal({
   const headerInner = (
     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
       <span style={{ fontFamily: 'var(--font-mono)' }}>SMS</span>
-      {/* HDD-TODO #54 — Ashkeeper's own id, shown regardless of Firefly
+      {/* HDD-TODO #53 — Ashkeeper's own id, shown regardless of Firefly
           post status, styled like the HTTP-status Tag in ApiCallModal's
           title. Chip text is "#<id>" — a product-judgment call (the
           ticket didn't specify exact wording), flagged in the task report
@@ -294,10 +294,11 @@ export function SmsBodyModal({
           maxHeight: '320px',
           overflow: 'auto',
           boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.5)',
-          // HDD-TODO #81/revised — SMS body text uses the user's chosen
+          // HDD-TODO #80/revised — SMS body text uses the user's chosen
           // Arabic font (--font-arabic), not app-wide (see global.css's
           // .ak-sms-text/--font-arabic comment).
           fontFamily: 'var(--font-arabic), var(--font-sans), var(--font-arabic-fallback)',
+          fontWeight: 'var(--font-weight-arabic, 400)',
           fontSize: '0.9rem',
           lineHeight: '1.6',
           color: 'var(--color-text)',
@@ -313,13 +314,13 @@ export function SmsBodyModal({
       {(bankSlug !== undefined || typeName !== undefined || source !== undefined) && (
         // HDD-TODO #25 — same half-row KVP card treatment as ApiCallModal's
         // Bank/Message type block, for the same reason: consistent shape,
-        // free copy button (#26). HDD-TODO #87 adds a third possible card
+        // free copy button (#26). HDD-TODO #86 adds a third possible card
         // (Bank) to what used to max out at 2 (Matched type, Source) — a
         // literal KVP_GRID_STYLE (2 columns) would wrap a 3rd card onto its
         // own half-empty row, so this switches to 3 columns whenever
         // bankSlug is actually supplied. Kept as a local override rather
         // than reusing the imported KVP_GRID_STYLE_WIDE constant, per
-        // HDD-TODO #60's own note that this fixed metadata block is
+        // HDD-TODO #59's own note that this fixed metadata block is
         // deliberately not folded into the generic dynamic-entry grid.
         <div style={{ ...KVP_GRID_STYLE, ...(bankSlug !== undefined && { gridTemplateColumns: 'repeat(3, 1fr)' }), marginBottom: '14px' }}>
           {bankSlug !== undefined && (
@@ -451,7 +452,7 @@ export function SmsBodyModal({
       width={520}
       centered
       style={{ marginTop: -60 }}
-      // HDD-TODO #86 — 'container' (not 'content' — no such semantic key on
+      // HDD-TODO #85 — 'container' (not 'content' — no such semantic key on
       // Modal; @rc-component/dialog's SemanticName is 'header' | 'body' |
       // 'footer' | 'container' | 'title' | 'wrapper' | 'mask' | 'close') is
       // the actual .ant-modal-container element carrying antd's default
@@ -468,7 +469,7 @@ export function SmsBodyModal({
       // padding now zero, desktopHeader's square top corners would poke
       // past the modal's rounded ones without this (same fix the Drawer
       // path below already applies to its own 'section' key).
-      // HDD-TODO #88 — backgroundColor/backdropFilter: colorBgElevated
+      // HDD-TODO #87 — backgroundColor/backdropFilter: colorBgElevated
       // (antd-theme.ts) is already translucent (rgba, 90% alpha) but with
       // no blur behind it, which read as a slightly-off flat dark box
       // rather than an intentional glass panel, especially against the

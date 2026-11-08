@@ -4,7 +4,7 @@ import { db } from '../../../db/index.js';
 import { manualTxTemplates } from '../../../db/schema.js';
 import { normalizeTemplate, templateNameTaken, type TemplateFields } from '../../../lib/manual-tx.js';
 
-// HDD-TODO #347 — manual transaction templates. Error bodies text/plain,
+// HDD-TODO #217 — manual transaction templates. Error bodies text/plain,
 // success bodies JSON (same convention as auto-tag-rules/).
 
 export const GET: APIRoute = () => {

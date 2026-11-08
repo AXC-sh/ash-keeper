@@ -15,16 +15,17 @@ import { useState, useEffect, useRef, useMemo } from 'preact/hooks';
 // `pnpm exec astro check` stays at 0 errors project-wide, not just for
 // this file. See .claude/skills/preact-compat-jsx-namespace-import/SKILL.md.
 import 'preact/compat';
-import { ConfigProvider, Modal, Drawer, Input, Dropdown, Tooltip, AutoComplete, Select } from 'antd';
+import { ConfigProvider, Modal, Drawer, Input, Dropdown, Tooltip, AutoComplete, Select, Switch } from 'antd';
 import {
   SettingOutlined, DeleteOutlined, EditOutlined, CheckOutlined, CloseOutlined,
   FileDoneOutlined, EyeOutlined, EyeInvisibleOutlined, QuestionCircleOutlined, PlusOutlined,
   CopyOutlined, CheckCircleOutlined, CloseCircleOutlined, UndoOutlined, DownloadOutlined,
-  ReloadOutlined, MoreOutlined, MenuOutlined, ThunderboltOutlined,
+  ReloadOutlined, LoadingOutlined, MoreOutlined, MenuOutlined, ThunderboltOutlined,
 } from '@ant-design/icons';
 import { TypeBuilder, type EditType } from './TypeBuilder.jsx';
 import { BulkImportPane } from './BulkImportPane.jsx';
 import { FireflyAccountSelect, type AccountFieldValue } from './FireflyAccountSelect.jsx';
+import { pickedId } from './staged-accounts.js';
 import { resolveMappingChain, type StoredCardMapping } from '../lib/resolve-accounts.js';
 import { buildAmoledTheme } from './antd-theme.js';
 import { useFontSizePx } from './useFontSize.js';
@@ -32,16 +33,17 @@ import { useIsMobile } from './useIsMobile.js';
 import { useSwipeToClose } from './useSwipeToClose.js';
 import { notify } from './notify.js';
 import { selectChevronStyle } from './select-style.js';
-import { useFireflyCategories, useFireflyTags } from './useFireflyCategoriesAndTags.js';
+import { useFireflyCategories, useFireflyTags, rememberFireflyCategoryAndTags } from './useFireflyCategoriesAndTags.js';
 import { pluralize, agree } from './plural.js';
 import { parseTags } from '../lib/tags.js';
 import { CollapseChevron } from './ApiCallModal.js';
 import type { AccountOverrideEventDetail } from '../lib/account-override-event.js';
 import type { AutoTagRuleEventDetail } from '../lib/auto-tag-event.js';
+import { AUTO_APPROVE_CHANGED_EVENT, type AutoApproveEventDetail } from '../lib/auto-approve-event.js';
 import type { FireflyTokenEventDetail } from '../lib/firefly-auth.js';
 import type { ManualTxTemplate } from '../lib/manual-row.js';
 
-type Pane = 'appearance' | 'firefly' | 'message-types' | 'account-overrides' | 'auto-tag' | 'manual-templates' | 'dynamic-tokens' | 'currency-overrides' | 'bulk-import' | 'tasker' | 'network';
+type Pane = 'appearance' | 'firefly' | 'message-types' | 'account-overrides' | 'auto-tag' | 'auto-approve' | 'manual-templates' | 'dynamic-tokens' | 'currency-overrides' | 'bulk-import' | 'tasker' | 'network';
 
 // ONE prefill slot, discriminated — not one nullable state per source.
 //
@@ -61,7 +63,8 @@ type Pane = 'appearance' | 'firefly' | 'message-types' | 'account-overrides' | '
 export type SettingsPrefill =
   | { kind: 'account-override'; detail: AccountOverrideEventDetail }
   | { kind: 'auto-tag'; detail: AutoTagRuleEventDetail }
-  // HDD-TODO #359 — toast "Open Settings" button after a Firefly 401.
+  | { kind: 'auto-approve'; detail: AutoApproveEventDetail }
+  // HDD-TODO #229 — toast "Open Settings" button after a Firefly 401.
   | { kind: 'firefly-token'; detail: FireflyTokenEventDetail };
 
 // Which pane a freshly-opened Settings lands on. Pure and exported so
@@ -72,6 +75,7 @@ export type SettingsPrefill =
 export function initialPaneForPrefill(prefill: SettingsPrefill | null | undefined): Pane {
   if (!prefill) return 'appearance';
   if (prefill.kind === 'firefly-token') return 'firefly';
+  if (prefill.kind === 'auto-approve') return 'auto-approve';
   return prefill.kind === 'account-override' ? 'account-overrides' : 'auto-tag';
 }
 
@@ -83,8 +87,8 @@ export function initialPaneForPrefill(prefill: SettingsPrefill | null | undefine
 // which is the point for an account override (the user still has to choose a
 // target). A ⚡ prefill arrives complete, so its target is the add row's
 // commit button and .focus() is correct — a synthetic .click() on an antd
-// AutoComplete/Select inside a Modal's own open transition is #237 rounds 3-5.
-// (HDD-TODO #312 — the desktop/mobile split for 'click' lives in
+// AutoComplete/Select inside a Modal's own open transition is #168 rounds 3-5.
+// (HDD-TODO #182 — the desktop/mobile split for 'click' lives in
 // runPrefillFocus below, not here: this function's verdict is about WHICH
 // element to reach for, not which real DOM event to fire on it at a given
 // breakpoint.)
@@ -94,6 +98,8 @@ export function focusTargetForPrefill(
   if (!prefill) return null;
   // Plain text input: .focus() is right on desktop and mobile alike.
   if (prefill.kind === 'firefly-token') return { id: FIREFLY_TOKEN_FOCUS_TARGET_ID, action: 'focus' };
+  // The prefill arrives complete (alias + cap): focus the Add button.
+  if (prefill.kind === 'auto-approve') return { id: AUTO_APPROVE_FOCUS_TARGET_ID, action: 'focus' };
   return prefill.kind === 'account-override'
     ? { id: ACCOUNT_OVERRIDE_FOCUS_TARGET_ID, action: 'click' }
     : { id: AUTO_TAG_FOCUS_TARGET_ID, action: 'focus' };
@@ -102,7 +108,7 @@ export function focusTargetForPrefill(
 // Applies focusTargetForPrefill's verdict. Shared by both shells so the
 // Drawer and Modal branches can't drift apart.
 //
-// HDD-TODO #312 — a 'click' target degrades to .focus() on mobile,
+// HDD-TODO #182 — a 'click' target degrades to .focus() on mobile,
 // regardless of which prefill kind it came from. Root cause: FireflyAccountSelect
 // renders its picker as a Popover on desktop but as its OWN Drawer at the
 // mobile breakpoint, with the mobile trigger's onClick calling setOpen(true)
@@ -110,22 +116,33 @@ export function focusTargetForPrefill(
 // .click() on that trigger from inside this already-open Settings Drawer
 // stacks a second ant-drawer-open on top of the first. A real .click() on
 // desktop is safe (a Popover isn't a modal surface, nothing stacks) and must
-// keep opening the picker per #224, so only the mobile path is touched.
-// #310 already settled for "focused but not opened" reading as ready-to-act
+// keep opening the picker per #155, so only the mobile path is touched.
+// #180 already settled for "focused but not opened" reading as ready-to-act
 // on mobile for the auto-tag path (.focus() on a plain button); this applies
 // the same tradeoff here rather than inventing a third mechanism, and fixes
 // it once in the shared applier so any future 'click' target on a
-// breakpoint-switching picker inherits the fix instead of repeating #312
+// breakpoint-switching picker inherits the fix instead of repeating #182
 // per call site.
 function runPrefillFocus(prefill: SettingsPrefill | null | undefined, isMobile: boolean) {
   const target = focusTargetForPrefill(prefill);
   if (!target) return;
+  const act = (el: HTMLElement) => (target.action === 'click' && !isMobile ? el.click() : el.focus());
   const el = document.getElementById(target.id);
-  if (target.action === 'click' && !isMobile) el?.click();
-  else el?.focus();
+  if (el) return act(el);
+  // #263 — every target renders only after its pane's fetches land; on a slow
+  // server that is after the open transition. Wait for it, then act once
+  // (a second .click() would close FireflyAccountSelect's Popover again).
+  const obs = new MutationObserver(() => {
+    const late = document.getElementById(target.id);
+    if (late) { obs.disconnect(); act(late); }
+  });
+  obs.observe(document.body, { childList: true, subtree: true });
+  // shortcut: watches 10 s even if the popup closed first; move to an unmount cleanup if that ever misfires.
+  setTimeout(() => obs.disconnect(), 10_000);
 }
 
 const FIREFLY_TOKEN_FOCUS_TARGET_ID = 'ak-firefly-token-focus-target';
+const AUTO_APPROVE_FOCUS_TARGET_ID = 'ak-auto-approve-focus-target';
 
 interface SettingsData {
   fireflyUrl: string;
@@ -142,7 +159,7 @@ interface FireflyPingResult {
   error?: string;
 }
 
-// HDD-TODO #89 — separate from SettingsData above (that interface is
+// HDD-TODO #88 — separate from SettingsData above (that interface is
 // FireflyPane's own shape and several call sites destructure it directly;
 // extending it there would mean every consumer of GET /api/settings picks
 // up an unused field). NetworkPane fetches the same endpoint and only reads
@@ -169,10 +186,12 @@ interface MessageType {
   fieldMap: Record<string, string>;
   fromAccount: string | null;
   toAccount: string | null;
-  // HDD-TODO #177 — mutually exclusive with fromAccount/toAccount
+  // HDD-TODO #117 — mutually exclusive with fromAccount/toAccount
   // respectively.
   fromAccountMappingId: number | null;
   toAccountMappingId: number | null;
+  fromAccountId: number | null;
+  toAccountId: number | null;
   descriptionTemplate: string | null;
   cardResolvesSide: 'source' | 'destination' | 'none';
   autoApprove: boolean;
@@ -192,7 +211,7 @@ interface Bank {
 
 interface Props {
   onClose: () => void;
-  // HDD-TODO #224 — whichever open-and-prefill request last fired,
+  // HDD-TODO #155 — whichever open-and-prefill request last fired,
   // or null for a plain gear/Ctrl+, open. One slot, not one per source; see
   // SettingsPrefill's own comment for the bug the two-state version shipped.
   prefill?: SettingsPrefill | null;
@@ -202,8 +221,8 @@ interface Props {
 // fallback and this <select>'s displayed order both derive from
 // MAIN_FONT_OPTIONS[0], and AppLayout.astro's own body-style fallback (for a
 // fresh visitor with nothing in localStorage yet) is kept in sync with it.
-// HDD-TODO #66 — IBM Plex Sans moved to last in this list.
-// HDD-TODO #81 — these stacks no longer append 'Noto Sans Arabic'. That
+// HDD-TODO #65 — IBM Plex Sans moved to last in this list.
+// HDD-TODO #80 — these stacks no longer append 'Noto Sans Arabic'. That
 // fallback is now scoped to SMS body text only (.ak-sms-text in
 // global.css), not applied app-wide via --font-family — see the comment on
 // --font-sans/--font-mono in global.css for why.
@@ -214,7 +233,7 @@ const MAIN_FONT_OPTIONS = [
   { label: 'IBM Plex Sans', value: "'IBM Plex Sans', sans-serif" },
 ];
 
-// HDD-TODO #65, scope revised — split out of the main list into its own
+// HDD-TODO #64, scope revised — split out of the main list into its own
 // dedicated dropdown, but no longer shares the `font`/applyFont state with
 // the Latin dropdown above (it originally did: AppearancePane rendered two
 // <select>s both driving the same app-wide --font-family, so picking an
@@ -226,12 +245,12 @@ const MAIN_FONT_OPTIONS = [
 // SearchPalette's inline previews, ManualMessageDialog's compose textarea,
 // TypeBuilder's raw-sample text — see global.css's .ak-sms-text comment for
 // the full list). Tajawal/Cairo/Noto Sans Arabic/Noto Kufi Arabic are all
-// Google Fonts, self-hosted as of HDD-TODO #80 (Noto Kufi Arabic added
-// under #233 — see src/styles/fonts.css). Kawkab Mono is the one
+// Google Fonts, self-hosted as of HDD-TODO #79 (Noto Kufi Arabic added
+// under #164 — see src/styles/fonts.css). Kawkab Mono is the one
 // exception: it isn't on Google Fonts at all, so it's vendored locally —
 // see the @font-face block in global.css and
-// public/fonts/kawkab-mono/LICENSE.txt for provenance. First 4 match #81's
-// own ticket listing verbatim. HDD-TODO #345: Noto Kufi Arabic moved to
+// public/fonts/kawkab-mono/LICENSE.txt for provenance. First 4 match #80's
+// own ticket listing verbatim. HDD-TODO #215: Noto Kufi Arabic moved to
 // index 0, which is also the default for a user with no stored choice
 // (getStoredArabicFont); keep global.css's --font-arabic and AppLayout.astro's
 // ARABIC_FONT_VALUES in step with this list.
@@ -243,50 +262,54 @@ const ARABIC_FONT_OPTIONS = [
   { label: 'Tajawal', value: "'Tajawal', sans-serif" },
 ];
 
-// Item HDD-TODO #12 — the weight slider snaps to exactly these values per
-// font rather than offering a continuous 100-900 range, because Google
-// Fonts (confirmed by directly probing fonts.googleapis.com) never actually
-// serves a true variable-weight font file — even a css2 request using range
-// syntax like `wght@100..900` comes back as N separate discrete static
-// @font-face blocks at whole-number steps. A slider position that doesn't
-// land on one of these exact values would either silently do nothing (the
-// browser falls back to the nearest available face) or trigger synthetic/
-// faux-bold rendering — neither of which is "the weight changed" from the
-// user's perspective. Keyed by each font's own value string (not label) —
-// the weight slider is only ever driven by AppearancePane's `font` state
-// (the Latin/UI dropdown; the Arabic/SMS-body dropdown has no weight
-// control of its own, out of scope for the #81 scope fix). Kept in sync
-// with the exact weight list requested per family in AppLayout.astro's
-// Google Fonts <link> (Kawkab Mono's 400/700/900 instead mirrors its own
-// self-hosted @font-face block in global.css).
-const FONT_WEIGHTS: Record<string, number[]> = {
-  "'Cinzel', serif": [400, 500, 600, 700, 800, 900],
-  "'IBM Plex Sans', sans-serif": [100, 200, 300, 400, 500, 600, 700],
-  "'Geist', sans-serif": [100, 200, 300, 400, 500, 600, 700, 800, 900],
-  "'JetBrains Mono', monospace": [100, 200, 300, 400, 500, 600, 700, 800],
-  "'Tajawal', sans-serif": [200, 300, 400, 500, 700, 800, 900],
-  "'Cairo', sans-serif": [200, 300, 400, 500, 600, 700, 800, 900, 1000],
-  "'Noto Sans Arabic', sans-serif": [100, 200, 300, 400, 500, 600, 700, 800, 900],
-  "'Kawkab Mono', monospace": [400, 700, 900],
-  "'Noto Kufi Arabic', sans-serif": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+// Item HDD-TODO #12 / #251 — per-family weight data for the weight slider
+// (driven only by AppearancePane's Latin/UI `font` state). 'variable' families
+// are served by fonts.css as one variable woff2 per subset, so any weight in
+// [min, max] renders distinctly and the slider steps by 50. 'static' families
+// (Tajawal: Google has no variable file; Kawkab Mono: self-hosted statics in
+// global.css) only have the listed real weights, so the slider is an index
+// into that list. Ranges mirror the font-weight range in fonts.css; keep both
+// in step. Keyed by each font's own value string (not label).
+type FontWeightSpec =
+  | { kind: 'variable'; min: number; max: number }
+  | { kind: 'static'; weights: number[] };
+
+const FONT_WEIGHTS: Record<string, FontWeightSpec> = {
+  "'Cinzel', serif": { kind: 'variable', min: 400, max: 900 },
+  "'IBM Plex Sans', sans-serif": { kind: 'variable', min: 100, max: 700 },
+  "'Geist', sans-serif": { kind: 'variable', min: 100, max: 900 },
+  "'JetBrains Mono', monospace": { kind: 'variable', min: 100, max: 800 },
+  "'Tajawal', sans-serif": { kind: 'static', weights: [200, 300, 400, 500, 700, 800, 900] },
+  "'Cairo', sans-serif": { kind: 'variable', min: 200, max: 1000 },
+  "'Noto Sans Arabic', sans-serif": { kind: 'variable', min: 100, max: 900 },
+  "'Kawkab Mono', monospace": { kind: 'static', weights: [400, 700, 900] },
+  "'Noto Kufi Arabic', sans-serif": { kind: 'variable', min: 100, max: 900 },
 };
+
+const WEIGHT_STEP = 50;
 
 const DEFAULT_FONT_WEIGHT = 400;
 
-function weightsFor(fontValue: string): number[] {
-  return FONT_WEIGHTS[fontValue] ?? [DEFAULT_FONT_WEIGHT];
+const FALLBACK_WEIGHT_SPEC: FontWeightSpec = { kind: 'static', weights: [DEFAULT_FONT_WEIGHT] };
+
+function weightSpecFor(fontValue: string): FontWeightSpec {
+  return FONT_WEIGHTS[fontValue] ?? FALLBACK_WEIGHT_SPEC;
 }
 
-// Snaps to the closest weight actually available for the given font rather
-// than clamping to min/max, so e.g. switching from Cinzel (has 500) to
-// Tajawal (skips 500 entirely — goes 400 -> 700) lands on whichever of 400/
-// 700 is nearer, not silently forced to one end.
-function nearestWeight(weight: number, available: number[]): number {
-  return available.reduce((best, w) =>
-    Math.abs(w - weight) < Math.abs(best - weight) ? w : best, available[0]);
+// Snaps a stored weight to what the font really has: variable -> clamp to
+// [min, max] and round to a multiple of 50; static -> nearest real weight
+// (switching Cinzel 500 -> Tajawal lands on 400 or 700, whichever is nearer,
+// not silently forced to one end). A stored 100s value stays valid as-is.
+function snapWeight(weight: number, spec: FontWeightSpec): number {
+  if (spec.kind === 'variable') {
+    const stepped = Math.round(weight / WEIGHT_STEP) * WEIGHT_STEP;
+    return Math.min(spec.max, Math.max(spec.min, stepped));
+  }
+  return spec.weights.reduce((best, w) =>
+    Math.abs(w - weight) < Math.abs(best - weight) ? w : best, spec.weights[0]);
 }
 
-// HDD-TODO #81 — no 'Noto Sans Arabic' append here either; see the note on
+// HDD-TODO #80 — no 'Noto Sans Arabic' append here either; see the note on
 // MAIN_FONT_OPTIONS above.
 const MONO_FONT_OPTIONS = [
   { label: 'JetBrains Mono', value: "'JetBrains Mono', ui-monospace, monospace" },
@@ -305,6 +328,7 @@ const PANES: { id: Pane; label: string }[] = [
   { id: 'message-types', label: 'Banks' },
   { id: 'account-overrides', label: 'Account overrides' },
   { id: 'auto-tag', label: 'Auto tag' },
+  { id: 'auto-approve', label: 'Auto approve' },
   { id: 'manual-templates', label: 'Manual Transaction Templates' },
   { id: 'dynamic-tokens', label: 'Dynamic tokens' },
   { id: 'currency-overrides', label: 'Currency overrides' },
@@ -324,7 +348,7 @@ const INPUT_STYLE = {
   fontSize: '0.875rem',
 };
 
-// HDD-TODO #224 follow-up — AccountOverridesPane's committed-row <span>
+// HDD-TODO #155 follow-up — AccountOverridesPane's committed-row <span>
 // fields were styled identically to INPUT_STYLE, so a saved override and
 // the genuinely-editable new-entry row looked like the same kind of
 // control. This variant keeps the same box shape/spacing (so the grid
@@ -346,7 +370,7 @@ const LABEL_STYLE = {
   marginBottom: '4px',
 };
 
-// HDD-TODO #81 — a value stored before this ticket still has the old
+// HDD-TODO #80 — a value stored before this ticket still has the old
 // ", 'Noto Sans Arabic'" segment baked into it (e.g. "'Cinzel', 'Noto Sans
 // Arabic', serif"), which no longer exact-matches anything in FONT_OPTIONS/
 // FONT_WEIGHTS now that the fallback moved to .ak-sms-text. Stripping it
@@ -400,12 +424,66 @@ function getStoredFontWeight() {
   } catch { return DEFAULT_FONT_WEIGHT; }
 }
 
+function getStoredArabicWeight() {
+  try {
+    const v = localStorage.getItem('ashkeeper-font-weight-arabic');
+    return v ? parseInt(v, 10) : DEFAULT_FONT_WEIGHT;
+  } catch { return DEFAULT_FONT_WEIGHT; }
+}
+
 function getStoredSpacing() {
   try { return localStorage.getItem('ashkeeper-row-spacing') ?? SPACING_OPTIONS[1].value; } catch { return SPACING_OPTIONS[1].value; }
 }
 
 function getStoredAnimation() {
   try { return localStorage.getItem('ashkeeper-animation') !== 'off'; } catch { return true; }
+}
+
+// #251/#252 — one weight slider for both the Latin and Arabic faces.
+function WeightSlider({ label, testId, font, weight, onChange, hint }: {
+  label: string; testId: string; font: string; weight: number;
+  onChange: (w: number) => void; hint: string;
+}) {
+  // Variable families: plain min..max range, step 50. Static families
+  // (Tajawal skips 600, Kawkab Mono only 400/700/900): the slider position is
+  // an index into the real weights.
+  const spec = weightSpecFor(font);
+  const isVar = spec.kind === 'variable';
+  const staticWeights = spec.kind === 'static' ? spec.weights : [];
+  const shown = snapWeight(weight, spec);
+  return (
+    <div>
+      <label style={LABEL_STYLE}>{label}</label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', maxWidth: '320px' }}>
+        <input
+          type="range"
+          data-testid={testId}
+          min={spec.kind === 'variable' ? spec.min : 0}
+          max={spec.kind === 'variable' ? spec.max : staticWeights.length - 1}
+          step={isVar ? WEIGHT_STEP : 1}
+          value={isVar ? shown : Math.max(0, staticWeights.indexOf(shown))}
+          onChange={(e: Event) => {
+            const v = Number((e.target as HTMLInputElement).value);
+            onChange(isVar ? v : staticWeights[v]);
+          }}
+          style={{ flex: 1, accentColor: 'var(--color-ember)' }}
+          disabled={!isVar && staticWeights.length <= 1}
+        />
+        <span style={{
+          color: 'var(--color-text)', fontSize: '0.8rem', fontFamily: 'var(--font-mono)',
+          minWidth: '4ch', whiteSpace: 'nowrap', flexShrink: 0,
+        }}>
+          {shown}
+        </span>
+      </div>
+      <p style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '6px 0 0' }}>
+        {isVar
+          ? 'Steps of 50 across the selected font\'s full weight range. '
+          : 'This font only has these weights: ' + staticWeights.join(', ') + '. '}
+        {hint}
+      </p>
+    </div>
+  );
 }
 
 // ─── Appearance pane ──────────────────────────────────────────────────────────
@@ -415,6 +493,7 @@ function AppearancePane() {
   const [arabicFont, setArabicFont] = useState(getStoredArabicFont);
   const [fontSize, setFontSize] = useState(getStoredFontSize);
   const [fontWeight, setFontWeight] = useState(getStoredFontWeight);
+  const [arabicWeight, setArabicWeight] = useState(getStoredArabicWeight);
   const [monoFont, setMonoFont] = useState(getStoredMonoFont);
   const [spacing, setSpacing] = useState(getStoredSpacing);
   const [animation, setAnimation] = useState(getStoredAnimation);
@@ -427,6 +506,14 @@ function AppearancePane() {
     } catch {}
   }
 
+  function applyArabicWeight(value: number) {
+    setArabicWeight(value);
+    try {
+      localStorage.setItem('ashkeeper-font-weight-arabic', String(value));
+      document.documentElement.style.setProperty('--font-weight-arabic', String(value));
+    } catch {}
+  }
+
   function applyFont(value: string) {
     setFont(value);
     try {
@@ -434,13 +521,11 @@ function AppearancePane() {
       document.documentElement.style.setProperty('--font-family', value);
     } catch {}
     // Item #12 — the weight slider only offers whatever's actually loaded
-    // for the newly-selected font (see FONT_WEIGHTS); if the current weight
+    // for the newly-selected font (see FONT_WEIGHTS/snapWeight); if the current weight
     // isn't one of those, snap to the nearest one rather than leaving the
     // slider on a value the new font was never loaded at.
-    const available = weightsFor(value);
-    if (!available.includes(fontWeight)) {
-      applyFontWeight(nearestWeight(fontWeight, available));
-    }
+    const snapped = snapWeight(fontWeight, weightSpecFor(value));
+    if (snapped !== fontWeight) applyFontWeight(snapped);
   }
 
   // Independent of applyFont/--font-family — see the ARABIC_FONT_OPTIONS
@@ -453,6 +538,8 @@ function AppearancePane() {
       localStorage.setItem('ashkeeper-font-arabic', value);
       document.documentElement.style.setProperty('--font-arabic', value);
     } catch {}
+    const snapped = snapWeight(arabicWeight, weightSpecFor(value));
+    if (snapped !== arabicWeight) applyArabicWeight(snapped);
   }
 
   function applyFontSize(value: string) {
@@ -509,7 +596,7 @@ function AppearancePane() {
               <option key={f.value} value={f.value}>{f.label}</option>
             ))}
           </select>
-          {/* HDD-TODO #65, scope revised — genuinely independent of the
+          {/* HDD-TODO #64, scope revised — genuinely independent of the
               Latin dropdown now (see ARABIC_FONT_OPTIONS/applyArabicFont
               comments): this only sets --font-arabic, used by SMS body text
               elements, never the general UI's --font-family. Each select
@@ -531,42 +618,17 @@ function AppearancePane() {
         </p>
       </div>
 
-      {(() => {
-        // Item HDD-TODO #12 — index-based slider rather than a raw
-        // min/max/step range: available weights aren't evenly spaced for
-        // every font (Tajawal skips 600, Kawkab Mono only has 400/700/900),
-        // so the slider position is an index into weightsFor(font) and the
-        // displayed/applied value is always one of those exact weights.
-        const available = weightsFor(font);
-        const index = Math.max(0, available.indexOf(fontWeight));
-        return (
-          <div>
-            <label style={LABEL_STYLE}>Font weight</label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', maxWidth: '320px' }}>
-              <input
-                type="range"
-                min={0}
-                max={available.length - 1}
-                step={1}
-                value={index}
-                onChange={(e: Event) => applyFontWeight(available[Number((e.target as HTMLInputElement).value)])}
-                style={{ flex: 1, accentColor: 'var(--color-ember)' }}
-                disabled={available.length <= 1}
-              />
-              <span style={{
-                color: 'var(--color-text)', fontSize: '0.8rem', fontFamily: 'var(--font-mono)',
-                minWidth: '3ch', whiteSpace: 'nowrap', flexShrink: 0,
-              }}>
-                {fontWeight}
-              </span>
-            </div>
-            <p style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '6px 0 0' }}>
-              Snapped to the weights actually loaded for the selected font — Cinzel's
-              default (400) reads thin at display sizes, try 700 or higher.
-            </p>
-          </div>
-        );
-      })()}
+      <WeightSlider
+        label="Font weight" testId="font-weight-slider" font={font} weight={fontWeight}
+        onChange={applyFontWeight}
+        hint="Cinzel's default (400) reads thin at display sizes, try 700 or higher."
+      />
+
+      <WeightSlider
+        label="Arabic font weight" testId="arabic-font-weight-slider" font={arabicFont} weight={arabicWeight}
+        onChange={applyArabicWeight}
+        hint="Applies only to SMS body text."
+      />
 
       <div>
         <label style={LABEL_STYLE}>Font size</label>
@@ -853,6 +915,7 @@ function FireflyPane() {
         <div style={{ position: 'relative' }}>
           <input
             id={FIREFLY_TOKEN_FOCUS_TARGET_ID}
+            className="ak-override-input"
             type={showToken ? 'text' : 'password'}
             value={token}
             onInput={(e: Event) => setToken((e.target as HTMLInputElement).value)}
@@ -1083,7 +1146,7 @@ function NewBankDialog({ onClose, onCreated }: { onClose: () => void; onCreated:
 
 // ─── Per-bank card → account mapping panel ─────────────────────────────────────
 // StoredCardMapping/resolveMappingChain now live in resolve-accounts.ts (HDD-TODO
-// #177 — single source of truth for the FK shape, shared with FireflyAccountSelect
+// #117 — single source of truth for the FK shape, shared with FireflyAccountSelect
 // and the Firefly-posting path) rather than a local copy here.
 
 // One kind's mappings (card or account) for a bank — the add-row, list, and
@@ -1095,7 +1158,7 @@ function MappingKindSection({
   bankSlug: string;
   kind: 'card' | 'account';
   mappings: StoredCardMapping[];
-  // HDD-TODO #177 — the full, unfiltered per-bank mapping array (both
+  // HDD-TODO #117 — the full, unfiltered per-bank mapping array (both
   // kinds), needed alongside the kind-filtered `mappings` above because a
   // card-kind row can chain to an account-kind row — kind-filtering before
   // resolving would break cross-kind chains.
@@ -1123,6 +1186,7 @@ function MappingKindSection({
           identifier,
           accountName: newAccount.kind === 'firefly' ? newAccount.name : null,
           targetMappingId: newAccount.kind === 'mapping' ? newAccount.mappingId : null,
+          accountId: pickedId(newAccount),
         }),
       });
       if (!res.ok) {
@@ -1139,7 +1203,7 @@ function MappingKindSection({
     }
   }
 
-  // HDD-TODO #177 — a blocked delete (409, the mapping is still referenced
+  // HDD-TODO #117 — a blocked delete (409, the mapping is still referenced
   // by a message type's static From/To Account or by another mapping's own
   // chain pointer) used to be silently ignored here — the fetch's response
   // status was never checked, so a blocked delete no-op'd with zero user
@@ -1236,7 +1300,7 @@ function MappingKindSection({
             // 'liabilities' is the actual Firefly API type string (plural —
             // confirmed live, see TypeBuilder.tsx's SOURCE_ACCOUNT_TYPES
             // comment), not 'liability'. Widened alongside TypeBuilder's own
-            // From/To dropdowns (HDD-TODO #37) — an "account" mapping now
+            // From/To dropdowns (HDD-TODO #36) — an "account" mapping now
             // also resolves merchant/reversal text tagged as from_account,
             // which needs to reach revenue accounts (e.g. a per-merchant
             // reversal source), and to_account, which needs expense.
@@ -1279,7 +1343,7 @@ function BankCardMappingPanel({ bankSlug }: { bankSlug: string }) {
   const [mappings, setMappings] = useState<StoredCardMapping[]>([]);
   const [loading, setLoading] = useState(true);
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
 
   async function load() {
@@ -1326,16 +1390,16 @@ function BankCardMappingPanel({ bankSlug }: { bankSlug: string }) {
 }
 
 // ─── Account overrides pane ─────────────────────────────────────────────────────
-// HDD-TODO #214 — global, unscoped "account X is always actually account Y"
+// HDD-TODO #154 — global, unscoped "account X is always actually account Y"
 // redirect, distinct from BankCardMappingPanel/MappingKindSection above:
 // those are bank-scoped and match the raw extracted SMS text *before*
 // resolution; this matches the already-resolved Firefly account name
 // regardless of which bank/type/extraction produced it (see
-// resolve-accounts.ts's applyAccountOverride, applied after every existing
+// resolve-accounts.ts's findAccountOverride, applied after every existing
 // resolution tier). Mirrors MappingKindSection's add/remove/error shape but
 // with no bankSlug/kind scoping and a free-text (not FireflyAccountSelect)
 // "original" side — the whole point is redirecting a name that may not
-// exist as a real Firefly account yet (HDD-TODO #214's plan, "SAMPLE
+// exist as a real Firefly account yet (HDD-TODO #154's plan, "SAMPLE
 // RECIPIENT TWO" case).
 interface AccountOverride {
   id: number;
@@ -1344,10 +1408,10 @@ interface AccountOverride {
   createdAt: number;
 }
 
-// HDD-TODO #224 — DOM id stamped onto this pane's own "Override to"
+// HDD-TODO #155 — DOM id stamped onto this pane's own "Override to"
 // FireflyAccountSelect, so the outer Drawer/Modal's afterOpenChange
 // (SettingsPopup) can .click() it directly once the open transition settles
-// — on desktop. HDD-TODO #312: at the mobile breakpoint this degrades to a
+// — on desktop. HDD-TODO #182: at the mobile breakpoint this degrades to a
 // plain .focus() instead (see runPrefillFocus in this file), because a
 // scripted .click() there opens FireflyAccountSelect's OWN Drawer nested
 // inside this one's still-open Settings Drawer.
@@ -1366,7 +1430,7 @@ const ACCOUNT_OVERRIDE_FOCUS_TARGET_ID = 'ak-account-override-focus-target';
 // otherwise the two rows' columns wouldn't line up.
 const ACCOUNT_OVERRIDE_ACTION_WIDTH = '72px';
 
-// HDD-TODO #224 follow-up — both rows previously used `display:flex` with
+// HDD-TODO #155 follow-up — both rows previously used `display:flex` with
 // `flex:1` on their two main fields, expecting an equal 50/50 split. They
 // didn't split equally: the existing row's fields are plain <span
 // style={INPUT_STYLE}> (padding/border live directly on the flex item),
@@ -1392,7 +1456,7 @@ function AccountOverridesPane({
 }) {
   const [overrides, setOverrides] = useState<AccountOverride[]>([]);
   const [loading, setLoading] = useState(true);
-  // HDD-TODO #224, simplified — QA confirmed live (Playwright) that Settings'
+  // HDD-TODO #155, simplified — QA confirmed live (Playwright) that Settings'
   // own Modal/Drawer mask covers the entire viewport including every table
   // row's swap icon, so the "Settings already open, re-target via a second
   // event" scenario is physically unreachable: nothing behind the mask is
@@ -1408,7 +1472,7 @@ function AccountOverridesPane({
   const [removing, setRemoving] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
 
   async function load() {
@@ -1423,7 +1487,7 @@ function AccountOverridesPane({
 
   useEffect(() => { void load(); }, []);
 
-  // HDD-TODO #346 — the picker has allowCustom on, so the value can be typed
+  // HDD-TODO #216 — the picker has allowCustom on, so the value can be typed
   // free text, which FireflyAccountSelect commits untrimmed. showMappingTab
   // is off, so the value is always the 'firefly' shape (no bank-scoped picker
   // for 'mapping') — narrowed explicitly anyway. A whitespace-only name
@@ -1443,6 +1507,8 @@ function AccountOverridesPane({
         body: JSON.stringify({
           originalAccountName,
           overrideAccountName: overrideName,
+          // #262 — picked from the live list: post by that account's id.
+          overrideAccountId: newOverride?.kind === 'firefly' && newOverride.id ? Number(newOverride.id) : null,
         }),
       });
       if (!res.ok) {
@@ -1543,6 +1609,8 @@ function AccountOverridesPane({
                     onChange={setNewOverride}
                     placeholder="Override to"
                     allowCustom
+                    // #262 — same-named accounts show under their kind groups, as in the Edit popups.
+                    grouped
                     showMappingTab={false}
                   />
                 </div>
@@ -1592,7 +1660,7 @@ function AccountOverridesPane({
 // accounts, and the category/tags the user just typed), so there is nothing
 // left to choose, and a synthetic .click() on an antd AutoComplete/Select
 // inside a Modal's own open transition is the exact shape that produced
-// HDD-TODO #237 rounds 3-5 (documented at ReviewTable.tsx's afterOpenChange).
+// HDD-TODO #168 rounds 3-5 (documented at ReviewTable.tsx's afterOpenChange).
 // Land on a finished rule with the commit button focused — one Enter saves.
 const AUTO_TAG_FOCUS_TARGET_ID = 'ak-auto-tag-focus-target';
 
@@ -1636,7 +1704,7 @@ const AUTO_TAG_FIELD_GRID_MOBILE = 'minmax(0, 1fr)';
 // below adds a --color-card-glass-border edge to the field itself so it
 // still reads as a field against the new card background.
 //
-// HDD-TODO #316: the fourth boxShadow layer below (ember, 0 0 14px -2px)
+// HDD-TODO #186: the fourth boxShadow layer below (ember, 0 0 14px -2px)
 // is an always-on outer glow, added AFTER the two black drop shadows so it
 // doesn't get painted over, and before the inset layer which is a separate
 // concern and stays last. This is a deliberate, auto-tag-only deviation
@@ -1653,12 +1721,12 @@ const AUTO_TAG_CARD_STYLE: preact.JSX.CSSProperties = {
   flexDirection: 'column',
   gap: '8px',
   marginBottom: '10px',
-  // HDD-TODO #317: the card sat flush against the pane's own left padding
+  // HDD-TODO #187: the card sat flush against the pane's own left padding
   // (2px, both breakpoints — see SettingsPopup's mobile/desktop content
   // wrappers below), which is only a minimal breathing-room value from
   // 9028908, not anything reserved for a focus ring — verified via git
   // history and global.css: the one place this exact scroll container's
-  // focus-clipping was actually addressed (.ak-override-input, #224) used
+  // focus-clipping was actually addressed (.ak-override-input, #155) used
   // an inset box-shadow ring specifically BECAUSE outline+offset rings get
   // clipped by overflow:auto regardless of padding, so there was never a
   // padding-based reservation to preserve here. The ember glow above
@@ -1670,8 +1738,8 @@ const AUTO_TAG_CARD_STYLE: preact.JSX.CSSProperties = {
   // every Settings pane (Appearance, Firefly, Banks, Network, ...), none of
   // which need the extra room. 14px reuses this same style object's own
   // padding value above rather than inventing a new number; it costs the
-  // card's full-width message-type row (#313) 14px off its 564px inner
-  // width at the Modal's 590px pane width, which #313's QA pass measured as
+  // card's full-width message-type row (#183) 14px off its 564px inner
+  // width at the Modal's 590px pane width, which #183's QA pass measured as
   // comfortably single-line with far more slack than that.
   marginLeft: '14px',
 };
@@ -1835,7 +1903,7 @@ export function autoTagPreviewText(result: AutoTagApplyResult, scope: string): s
   return `${checked}. Will set a category on ${result.categoriesSet} and tags on ${result.tagsSet}.${skipped}`;
 }
 
-// HDD-TODO #344 — collapsed accordion line: `To account → Category · Tags`,
+// HDD-TODO #214 — collapsed accordion line: `To account → Category · Tags`,
 // omitting an empty segment with its separator. Truncated via CSS ellipsis on
 // the .ak-autotag-head-text wrapper; user-content spans keep dir="auto".
 function autoTagSummary(rule: AutoTagRule, isMobile: boolean): preact.JSX.Element {
@@ -1893,7 +1961,7 @@ function AutoTagRuleCard({ isMobile, variant, lead, criteria, outcome, actions, 
   outcome: AutoTagCell[];             // exactly 2 — category, tags
   actions: preact.JSX.Element | null; // bottom-right cluster; null on the add card
   footer: preact.JSX.Element | null;  // the "+ Add" button on the add card
-  // HDD-TODO #344 — set only on a saved read-only rule: renders `summary` as
+  // HDD-TODO #214 — set only on a saved read-only rule: renders `summary` as
   // an accordion header button and shows the body only while `open`.
   summary?: preact.JSX.Element;
   open?: boolean;
@@ -1915,7 +1983,7 @@ function AutoTagRuleCard({ isMobile, variant, lead, criteria, outcome, actions, 
     </div>
   );
 
-  // HDD-TODO #317 follow-up: the 14px marginLeft above (added so the ember
+  // HDD-TODO #187 follow-up: the 14px marginLeft above (added so the ember
   // glow isn't clipped by the pane's 2px scroll-container padding) eats into
   // the saved card's Message type value width. At 390px that cost exactly
   // the slack the label "Settle Credit Card (example-bank)" needed to stay on
@@ -1982,7 +2050,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
   // Same reasoning as AccountOverridesPane's prefill handling: SettingsButton
   // only renders `{open && <SettingsPopup/>}`, and Settings' own mask/focus
   // trap makes a second dispatch while mounted physically unreachable (QA
-  // confirmed on #224), so `prefill` never changes after mount. A plain
+  // confirmed on #155), so `prefill` never changes after mount. A plain
   // useState initializer is exactly as correct as an effect here.
   const [newTypeId, setNewTypeId] = useState<number | null>(() => prefill?.typeId ?? null);
   const [newFrom, setNewFrom] = useState<AccountFieldValue | null>(
@@ -1996,7 +2064,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
   const [adding, setAdding] = useState(false);
 
   const [editingId, setEditingId] = useState<number | null>(null);
-  // HDD-TODO #344 — accordion state; every rule starts collapsed, several may be open.
+  // HDD-TODO #214 — accordion state; every rule starts collapsed, several may be open.
   const [openIds, setOpenIds] = useState<Set<number>>(() => new Set());
   const toggleOpen = (id: number) => setOpenIds(prev => {
     const next = new Set(prev);
@@ -2012,7 +2080,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
   const [deleting, setDeleting] = useState<number | null>(null);
 
   const [error, setError] = useState<string | null>(null);
-  // HDD-TODO #237 round 7 — without this, the Category AutoComplete's
+  // HDD-TODO #168 round 7 — without this, the Category AutoComplete's
   // dropdown collapses to an empty scrollbar the moment the field already
   // holds a value: antd filters its options by the CURRENT input text, and a
   // prefilled/committed value is exactly that text, so nothing matches. The
@@ -2024,13 +2092,13 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
   // and a confirmed run. The confirm is an inline strip rendered in the pane,
   // NOT a nested Modal.confirm — this pane already hosts antd Select/
   // AutoComplete portals inside a Modal, and stacking a third overlay layer
-  // is the exact shape that caused #237 round 4's crash.
+  // is the exact shape that caused #168 round 4's crash.
   const [applyPreview, setApplyPreview] = useState<{ ruleId: number | null; result: AutoTagApplyResult } | null>(null);
   const [applyBusy, setApplyBusy] = useState<number | 'all' | null>(null);
 
   const isMobile = useIsMobile();
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
   const fireflyCategories = useFireflyCategories();
   const fireflyTags = useFireflyTags();
@@ -2107,6 +2175,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
       setNewTypeId(null);
       setNewFrom(null);
       setNewTo(null);
+      rememberFireflyCategoryAndTags(newCategory, newTags);
       setNewCategory('');
       setNewTags([]);
       await load();
@@ -2154,6 +2223,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
         }),
       });
       if (!res.ok) { setError(await res.text()); return; }
+      rememberFireflyCategoryAndTags(editCategory, editTags);
       cancelEdit();
       await load();
     } catch (err) {
@@ -2248,7 +2318,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
         // property still wins over the class's `background` shorthand, so
         // the arrow survives while the color/hover come from CSS.
         className="ak-override-input"
-        // #319 — a long option (e.g. "Outgoing Domestic Transfer
+        // #189 — a long option (e.g. "Outgoing Domestic Transfer
         // (example-bank)") renders hard-clipped mid-word with no `…`. Scoped to
         // this element's own style object, not INPUT_STYLE/selectChevronStyle
         // (both shared with AccountOverridesPane/Message Types). Ellipsis on
@@ -2304,7 +2374,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
         onChange={onChange}
         placeholder="Category"
         onFocus={() => setCategoryFocusValue(value)}
-        // See categoryFocusValue's own comment — #237 round 7.
+        // See categoryFocusValue's own comment — #168 round 7.
         filterOption={(input: string, option?: { value: string }) =>
           input === categoryFocusValue || (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
         style={{ width: '100%' }}
@@ -2533,7 +2603,7 @@ function AutoTagPane({ prefill }: { prefill?: AutoTagRuleEventDetail | null }) {
 
 // ─── Manual transaction templates pane ────────────────────────────────────────
 
-// HDD-TODO #347 — CRUD over /api/manual-tx-templates. Same accordion-of-glass-
+// HDD-TODO #217 — CRUD over /api/manual-tx-templates. Same accordion-of-glass-
 // cards look as AutoTagPane (AUTO_TAG_CARD_STYLE, .ak-autotag-head); the
 // "New template" card stays open. A saved card opens straight into its edit
 // form (no separate read-only view): there is no Apply-style action to hang
@@ -2635,6 +2705,7 @@ function ManualTemplateCard({ template, currencies, categories, tags, isMobile, 
       });
       // Error bodies are text/plain (409 = name taken).
       if (!res.ok) { onError(await res.text()); return; }
+      rememberFireflyCategoryAndTags(d.category, d.tags);
       if (!template) setD(EMPTY_TPL_DRAFT);
       await onSaved();
     } catch (err) {
@@ -2692,7 +2763,7 @@ function ManualTemplateCard({ template, currencies, categories, tags, isMobile, 
           <AutoComplete value={d.category} options={categories.map(c => ({ value: c }))}
             onChange={(v: string) => set('category', v)} placeholder="Category"
             onFocus={() => setCategoryFocusValue(d.category)}
-            // Same on-focus short-circuit as AutoTagPane's categoryInput (#237 round 7).
+            // Same on-focus short-circuit as AutoTagPane's categoryInput (#168 round 7).
             filterOption={(input: string, option?: { value: string }) =>
               input === categoryFocusValue || (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
             style={{ width: '100%' }} />
@@ -2887,7 +2958,7 @@ function DynamicTokensPane() {
   const [deleting, setDeleting] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
   // antd-themed-confirm-dialog skill — Modal.useModal(), not the static
   // Modal.confirm, so the delete confirm renders inside this pane's own
@@ -3160,7 +3231,7 @@ function CurrencyOverridesPane() {
   const [deleting, setDeleting] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
   // antd-themed-confirm-dialog skill — Modal.useModal(), not the static
   // Modal.confirm, so the delete confirm renders inside this pane's own
@@ -3464,7 +3535,7 @@ function MessageTypesPane() {
   const [renaming, setRenaming] = useState(false);
   const isMobile = useIsMobile();
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
   const [modal, modalContextHolder] = Modal.useModal();
 
@@ -3724,6 +3795,8 @@ function MessageTypesPane() {
       toAccount: t.toAccount,
       fromAccountMappingId: t.fromAccountMappingId,
       toAccountMappingId: t.toAccountMappingId,
+      fromAccountId: t.fromAccountId,
+      toAccountId: t.toAccountId,
       descriptionTemplate: t.descriptionTemplate,
       cardResolvesSide: t.cardResolvesSide,
       staticCurrency: t.staticCurrency,
@@ -3969,7 +4042,7 @@ function MessageTypesPane() {
                       if (draggedTypeId === null) return;
                       e.preventDefault();
                       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                      // HDD-TODO #181 — rect is this card's LIVE screen
+                      // HDD-TODO #121 — rect is this card's LIVE screen
                       // position, which includes whatever push-preview
                       // translateY(offset) is currently applied/animating
                       // (the `offset` this same render pass computed above,
@@ -4029,7 +4102,7 @@ function MessageTypesPane() {
 
                     <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
                       <span style={{ color: 'var(--color-text)', fontSize: '0.875rem', fontWeight: 500 }}>{t.name}</span>
-                      <span style={{ color: 'var(--color-muted)', fontSize: '0.8rem' }}> • {t.direction}</span>
+                      <span style={{ color: 'var(--color-muted)', fontSize: '0.8rem', textTransform: 'capitalize' }}> • {t.direction}</span>
                       {t.ignored && (
                         <span style={{ color: 'var(--color-muted)', fontSize: '0.8rem' }}> • Ignored</span>
                       )}
@@ -4482,7 +4555,7 @@ function TaskerPane() {
 
 // ─── Network pane ─────────────────────────────────────────────────────────────
 
-// HDD-TODO #89 — extraAllowedHosts is a JSON array of bare hostnames the
+// HDD-TODO #88 — extraAllowedHosts is a JSON array of bare hostnames the
 // server accepts requests for, beyond whatever's already hardcoded/derived
 // (src/middleware.ts's hostname allowlist — see project_csrf_tunnel_fix
 // memory). The ticket's original wording allowed "host:port" too, but the
@@ -4491,7 +4564,7 @@ function TaskerPane() {
 // the allowlist this feeds compares against a parsed URL's .hostname alone,
 // which never includes a port, so a host:port entry could never match
 // anything and would be silently useless. A bracketed IPv6 literal
-// (e.g. "[::1]") is the one exception (HDD-TODO #171) — .hostname keeps the
+// (e.g. "[::1]") is the one exception (HDD-TODO #111) — .hostname keeps the
 // brackets for an IPv6 host, so that form is exactly what's ever compared
 // against. Copy below matches that real behavior rather than the ticket's
 // original wording. Validation (rejects blank/whitespace/protocol-bearing
@@ -4508,7 +4581,7 @@ function NetworkPane() {
   const [restarting, setRestarting] = useState(false);
   const [restartStatus, setRestartStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
   const [modal, modalContextHolder] = Modal.useModal();
 
@@ -4555,7 +4628,7 @@ function NetworkPane() {
     const value = newHost.trim();
     // Only a "not blank" check here — dedup and every other rejection
     // (protocol-bearing entries, etc.) is the server's job per the
-    // HDD-TODO #89 contract; a duplicate round-trips through persist()
+    // HDD-TODO #88 contract; a duplicate round-trips through persist()
     // and comes back deduped in the response like any other save.
     if (!value) return;
     void persist([...hosts, value]);
@@ -4574,7 +4647,7 @@ function NetworkPane() {
     modal.confirm({
       title: 'Restart Ashkeeper?',
       content: 'The server process exits and respawns immediately — the app is briefly '
-        + 'unreachable, and this page will need a manual reload afterward. Any unsaved changes '
+        + 'unreachable, and this page reloads by itself once it is back. Any unsaved changes '
         + 'in other open tabs are not affected by this restart itself, but act as if the app '
         + 'is offline for a few seconds.',
       okText: 'Restart',
@@ -4585,17 +4658,32 @@ function NetworkPane() {
         try {
           const res = await fetch('/api/system/restart', { method: 'POST' });
           if (res.ok) {
-            setRestartStatus({ ok: true, msg: 'Restarting — reload this page manually in a few seconds.' });
+            // Not awaited: the confirm dialog must close now; spinner stays on until the reload.
+            void waitForNewProcess((await res.json()).boot);
+            return;
           } else {
             setRestartStatus({ ok: false, msg: await res.text() });
           }
         } catch (err) {
           setRestartStatus({ ok: false, msg: String(err) });
-        } finally {
-          setRestarting(false);
         }
+        setRestarting(false);
       },
     });
+  }
+
+  // Wait for a different boot id (the old process answers for ~300 ms after the 200), then reload (#255).
+  async function waitForNewProcess(boot: string) {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1000));
+      try {
+        const p = await fetch('/api/system/restart', { signal: AbortSignal.timeout(2000) });
+        if (p.ok && (await p.json()).boot !== boot) { location.reload(); return; }
+      } catch { /* server is down — keep polling */ }
+    }
+    setRestartStatus({ ok: false, msg: "The server didn't come back within 60 s — check the service, then reload." });
+    setRestarting(false);
   }
 
   return (
@@ -4608,7 +4696,7 @@ function NetworkPane() {
             Additional hostnames this server accepts requests for — bare hostname only, no
             protocol, path, or port (e.g. "ashkeeper.example.com"): the allowlist this feeds
             compares against the request's hostname alone, so a port would never match anything.
-            Requires a restart below to take effect.
+            IPs work at once; a new domain name needs a restart below in dev mode only.
           </p>
           {loading ? (
             <p style={{ color: 'var(--color-muted)', fontSize: '0.8rem', margin: 0 }}>Loading…</p>
@@ -4690,12 +4778,11 @@ function NetworkPane() {
               display: 'inline-flex', alignItems: 'center', gap: '6px',
             }}
           >
-            <ReloadOutlined /> {restarting ? 'Restarting…' : 'Restart Ashkeeper'}
+            {restarting ? <LoadingOutlined /> : <ReloadOutlined />} {restarting ? 'Restarting…' : 'Restart Ashkeeper'}
           </button>
           <p style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '6px 0 0' }}>
-            Restarts the server process so the host list above (and any other config needing a
-            fresh process) takes effect. The app is briefly unreachable — reload the page
-            manually after a few seconds.
+            Restarts the server process (for config needing a fresh process). The app is briefly unreachable — the page reloads
+            by itself once it is back.
           </p>
           {restartStatus && (
             <div style={{
@@ -4714,10 +4801,229 @@ function NetworkPane() {
   );
 }
 
+// ─── Auto approve pane ────────────────────────────────────────────────────────
+
+// HDD-TODO #256 — CRUD over /api/auto-approve-rules. An entry is anchored on an
+// existing Account override (alias): messages whose From or To resolves through
+// it are approved and posted by the ingest pipeline, up to the max amount.
+interface AutoApproveEntry {
+  id: number;
+  accountOverrideId: number;
+  maxAmount: string | null;
+  enabled: boolean;
+  originalAccountName: string;
+  overrideAccountName: string;
+}
+
+// Same rule as the backend's parseStaticAmount: positive plain decimal, or empty (no cap).
+const isValidCap = (v: string) => v === '' || (/^\d+(\.\d+)?$/.test(v) && /[1-9]/.test(v));
+
+function AutoApprovePane({ prefill }: { prefill?: AutoApproveEventDetail | null }) {
+  const [entries, setEntries] = useState<AutoApproveEntry[]>([]);
+  const [aliases, setAliases] = useState<AccountOverride[]>([]);
+  const [currency, setCurrency] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [aliasId, setAliasId] = useState<number | null>(() => prefill?.accountOverrideId ?? null);
+  const [cap, setCap] = useState(() => prefill?.maxAmount ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fontSizePx = useFontSizePx();
+  const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
+  // antd-themed-confirm-dialog skill — hook form so the confirm is themed.
+  const [modal, modalContextHolder] = Modal.useModal();
+
+  async function load() {
+    try {
+      const [r, a, st] = await Promise.all([
+        fetch('/api/auto-approve-rules'), fetch('/api/account-overrides'), fetch('/api/settings'),
+      ]);
+      if (r.ok) setEntries(await r.json());
+      if (a.ok) setAliases(await a.json());
+      if (st.ok) setCurrency(((await st.json()) as SettingsData).preferredCurrency ?? 'JOD');
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => { void load(); }, []);
+
+  const changed = () => window.dispatchEvent(new Event(AUTO_APPROVE_CHANGED_EVENT));
+
+  // One request helper: text/plain error bodies from the API show as-is.
+  // Returns the saved entry (POST/PUT) or {} (DELETE), null on failure.
+  async function send(url: string, init: RequestInit): Promise<{ id?: number; waitingCount?: number } | null> {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json' } });
+      if (!res.ok) { setError(await res.text()); return null; }
+      const body = res.status === 204 ? {} : await res.json();
+      await load();
+      changed();
+      return body;
+    } catch (err) {
+      setError(String(err));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // #257 — after an add or switch-on, offer the rows already waiting in Review.
+  function offerWaiting(saved: { id?: number; waitingCount?: number } | null) {
+    const n = saved?.waitingCount ?? 0;
+    if (!saved?.id || n <= 0) return;
+    modal.confirm({
+      title: n === 1 ? 'Also approve this waiting message now?' : `Also approve these ${n} waiting messages now?`,
+      content: 'They are in Review and match this entry. Choose No to leave them there.',
+      okText: 'Yes',
+      cancelText: 'No',
+      onOk: async () => {
+        try {
+          const res = await fetch(`/api/auto-approve-rules/${saved.id}/apply-waiting`, { method: 'POST' });
+          if (!res.ok) { notify.error(await res.text()); return; }
+          const r = await res.json() as { approved: number[]; failed: number[]; backToReview: number[] };
+          const parts = [
+            r.approved.length && `${r.approved.length} approved`,
+            r.backToReview.length && `${r.backToReview.length} sent back to Review`,
+            r.failed.length && `${r.failed.length} failed to post`,
+          ].filter(Boolean);
+          const text = parts.length ? parts.join(', ') : 'Nothing approved: those messages changed meanwhile';
+          (r.failed.length ? notify.error : notify.success)(text);
+        } catch (err) {
+          notify.error(String(err));
+        }
+      },
+    });
+  }
+
+  const capText = (e: AutoApproveEntry) => (e.maxAmount === null ? 'no limit' : `up to ${e.maxAmount} ${currency}`);
+  const taken = new Set(entries.map(e => e.accountOverrideId));
+  const capOk = isValidCap(cap.trim());
+  const addDisabled = busy || aliasId === null || !capOk;
+
+  async function handleAdd() {
+    if (aliasId === null || !capOk) return;
+    const saved = await send('/api/auto-approve-rules', {
+      method: 'POST', body: JSON.stringify({ accountOverrideId: aliasId, maxAmount: cap.trim() || null }),
+    });
+    if (saved) { setAliasId(null); setCap(''); offerWaiting(saved); }
+  }
+
+  function confirmDelete(e: AutoApproveEntry) {
+    modal.confirm({
+      title: 'Delete this Auto approve entry?',
+      content: `${e.originalAccountName} → ${e.overrideAccountName}: new messages will go to Review again. Already-approved transactions stay in Firefly.`,
+      okText: 'Delete',
+      okButtonProps: { danger: true },
+      onOk: () => send(`/api/auto-approve-rules/${e.id}`, { method: 'DELETE' }),
+    });
+  }
+
+  return (
+    <ConfigProvider theme={theme}>
+      {modalContextHolder}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+        <div>
+          <label style={LABEL_STYLE}>Auto approve</label>
+          <p style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '0 0 10px' }}>
+            Messages whose From or To matches this alias are approved and posted automatically, up to the max
+            amount in {currency || 'the base currency'}. Other currencies, and anything over the limit, go to Review.
+          </p>
+          {loading ? (
+            <p style={{ color: 'var(--color-muted)', fontSize: '0.8rem', margin: 0 }}>Loading…</p>
+          ) : (
+            <>
+              {entries.length === 0 && (
+                <p style={{ color: 'var(--color-muted)', fontSize: '0.8rem', margin: '0 0 12px' }}>No entries yet.</p>
+              )}
+              {entries.map(e => (
+                <div key={e.id} data-testid="auto-approve-entry" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', marginBottom: '6px' }}>
+                  <span dir="auto" style={{ ...READONLY_FIELD_STYLE, flex: '1 1 220px', minWidth: 0, width: 'auto' }}>
+                    {e.originalAccountName} → {e.overrideAccountName}
+                  </span>
+                  <span style={{ color: 'var(--color-muted)', fontSize: '0.8rem' }}>{capText(e)}</span>
+                  <Switch
+                    size="small"
+                    checked={e.enabled}
+                    disabled={busy}
+                    aria-label={`Enabled: ${e.originalAccountName}`}
+                    onChange={(v: boolean) => void send(`/api/auto-approve-rules/${e.id}`, { method: 'PUT', body: JSON.stringify({ enabled: v }) }).then(offerWaiting)}
+                  />
+                  <button
+                    onClick={() => confirmDelete(e)}
+                    disabled={busy}
+                    aria-label={`Delete: ${e.originalAccountName}`}
+                    style={{
+                      background: 'none', border: '1px solid var(--color-border)', borderRadius: '4px',
+                      color: 'var(--color-muted)', cursor: busy ? 'not-allowed' : 'pointer',
+                      width: ACCOUNT_OVERRIDE_ACTION_WIDTH, padding: '6px 0', fontSize: '0.8rem', opacity: busy ? 0.5 : 1,
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', marginTop: '10px' }}>
+                <Select
+                  style={{ flex: '1 1 220px', minWidth: 0 }}
+                  aria-label="Alias"
+                  placeholder="Pick an alias"
+                  value={aliasId}
+                  onChange={(v: number) => setAliasId(v)}
+                  options={aliases.map(a => ({
+                    value: a.id,
+                    disabled: taken.has(a.id),
+                    label: `${a.originalAccountName} → ${a.overrideAccountName}`,
+                  }))}
+                />
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={cap}
+                  placeholder={`Max amount (${currency})`}
+                  aria-label="Max amount"
+                  aria-invalid={!capOk}
+                  onInput={(e: Event) => setCap((e.target as HTMLInputElement).value)}
+                  className="ak-override-input"
+                  style={{ ...INPUT_STYLE, background: undefined, border: undefined, flex: '1 1 160px', minWidth: 0, width: 'auto' }}
+                />
+                <button
+                  id={AUTO_APPROVE_FOCUS_TARGET_ID}
+                  onClick={() => void handleAdd()}
+                  disabled={addDisabled}
+                  style={{
+                    background: 'none', border: '1px solid var(--color-border)', borderRadius: '4px',
+                    color: 'var(--color-muted)', cursor: addDisabled ? 'not-allowed' : 'pointer',
+                    width: ACCOUNT_OVERRIDE_ACTION_WIDTH, padding: '6px 0', fontSize: '0.8rem', opacity: addDisabled ? 0.5 : 1,
+                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
+                  }}
+                >
+                  <PlusOutlined /> Add
+                </button>
+              </div>
+              <p style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '8px 0 0' }}>Leave the max amount empty for no limit.</p>
+              {!capOk && (
+                <p style={{ color: '#c05040', fontSize: '0.75rem', margin: '8px 0 0' }}>Max amount must be a positive number like 15.000, or empty.</p>
+              )}
+              {aliases.length === 0 && (
+                <p style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '8px 0 0' }}>
+                  An entry needs an alias: add one under Account overrides first.
+                </p>
+              )}
+            </>
+          )}
+          {error && <p style={{ color: '#c05040', fontSize: '0.75rem', margin: '8px 0 0' }}>{error}</p>}
+        </div>
+      </div>
+    </ConfigProvider>
+  );
+}
+
 // ─── Root popup ───────────────────────────────────────────────────────────────
 
 export function SettingsPopup({ onClose, prefill }: Props) {
-  // HDD-TODO #224 — starts on 'account-overrides' directly (not via a
+  // HDD-TODO #155 — starts on 'account-overrides' directly (not via a
   // mount effect) when this popup is being freshly opened for a prefill:
   // AccountOverridesPane needs to already be part of the very first render
   // so it exists in the DOM by the time the outer Drawer/Modal's own
@@ -4726,7 +5032,7 @@ export function SettingsPopup({ onClose, prefill }: Props) {
   // still work in practice (plenty of margin before a CSS transition ends)
   // but would flash the 'appearance' pane first for no reason.
   //
-  // HDD-TODO #224, simplified — this used to also cover a "Settings already
+  // HDD-TODO #155, simplified — this used to also cover a "Settings already
   // open on a different pane, re-target on a second dispatch" branch (an
   // outerHandlesTokenRef one-time-per-mount ref + a matching effect on
   // AccountOverridesPane). QA confirmed live (Playwright, both viewports)
@@ -4744,12 +5050,12 @@ export function SettingsPopup({ onClose, prefill }: Props) {
   const [activePane, setActivePane] = useState<Pane>(() => initialPaneForPrefill(prefill));
   const isMobile = useIsMobile();
 
-  // HDD-TODO #50 — mounted only while open. The returned scope class is
+  // HDD-TODO #49 — mounted only while open. The returned scope class is
   // applied to this Drawer's own body below so a swipe inside a *nested*
   // Drawer (e.g. TypeBuilder opened from Banks) doesn't also close this one.
   const swipeScopeClass = useSwipeToClose(isMobile, onClose);
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
 
   const paneContent = (
@@ -4762,6 +5068,9 @@ export function SettingsPopup({ onClose, prefill }: Props) {
       )}
       {activePane === 'auto-tag' && (
         <AutoTagPane prefill={prefill?.kind === 'auto-tag' ? prefill.detail : null} />
+      )}
+      {activePane === 'auto-approve' && (
+        <AutoApprovePane prefill={prefill?.kind === 'auto-approve' ? prefill.detail : null} />
       )}
       {activePane === 'manual-templates' && <ManualTemplatesPane />}
       {activePane === 'dynamic-tokens' && <DynamicTokensPane />}
@@ -4859,12 +5168,13 @@ export function SettingsPopup({ onClose, prefill }: Props) {
       <ConfigProvider theme={theme}>
         <Drawer
           open
+          rootClassName="ak-settings-root"
           onClose={onClose}
-          // HDD-TODO #224 — fires once, when this Drawer's own open
+          // HDD-TODO #155 — fires once, when this Drawer's own open
           // transition finishes. This is the only trigger path — see the
           // activePane initializer's comment above for why a second,
           // already-open dispatch is unreachable.
-          // HDD-TODO #312 — unlike ReviewTable's desktop-only
+          // HDD-TODO #182 — unlike ReviewTable's desktop-only
           // EDIT_FOCUS_TARGET_ID, a 'click' target reaching this branch
           // degrades to .focus() inside runPrefillFocus (isMobile=true
           // here): FireflyAccountSelect's mobile trigger opens its OWN
@@ -4881,7 +5191,7 @@ export function SettingsPopup({ onClose, prefill }: Props) {
             // this sheet sits flush against page content the transparency
             // lets content behind it bleed through. Force opaque here — see
             // .claude/skills/antd-modal-mobile-bottom-sheet/SKILL.md.
-            // (HDD-TODO #182 briefly overrode this to translucent on a
+            // (HDD-TODO #122 briefly overrode this to translucent on a
             // misread of the owner's ask, then reverted — solid was the correct
             // reading all along, matching every other Drawer in the app.)
             section: { borderRadius: '16px 16px 0 0', backgroundColor: 'var(--color-surface)' },
@@ -4899,16 +5209,17 @@ export function SettingsPopup({ onClose, prefill }: Props) {
     <ConfigProvider theme={theme}>
       <Modal
         open
+        rootClassName="ak-settings-root"
         onCancel={onClose}
-        // HDD-TODO #224 — see the Drawer branch's identical comment above.
-        // HDD-TODO #312 — isMobile=false here: FireflyAccountSelect's
+        // HDD-TODO #155 — see the Drawer branch's identical comment above.
+        // HDD-TODO #182 — isMobile=false here: FireflyAccountSelect's
         // desktop trigger opens a Popover, not a Drawer, so a real .click()
-        // stays safe and must keep opening the picker per #224.
+        // stays safe and must keep opening the picker per #155.
         afterOpenChange={(isOpen: boolean) => { if (isOpen) runPrefillFocus(prefill, false); }}
         footer={null}
         title="Settings"
         width={860}
-        // HDD-TODO #182 — the owner wants this dialog fully solid/opaque, not
+        // HDD-TODO #122 — the owner wants this dialog fully solid/opaque, not
         // translucent — colorBgElevated's default 90% alpha (antd-theme.ts,
         // shared app-wide by every Modal/Dropdown/Popover) still let a hint
         // of page content bleed through. Forced fully opaque here, scoped to

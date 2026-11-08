@@ -1,9 +1,10 @@
 import type { APIRoute } from 'astro';
 import { eq, asc, sql } from 'drizzle-orm';
 import { db } from '../../../db/index.js';
-import { messageTypes, banks, cardAccounts } from '../../../db/schema.js';
+import { messageTypes, banks, cardAccounts, TYPE_DIRECTIONS } from '../../../db/schema.js';
 import { reevaluatePendingTriage } from '../../../lib/actions.js';
 import { parseStaticAmount } from '../../../lib/splits.js';
+import { parsePickedId } from '../../../lib/new-account.js';
 
 export const GET: APIRoute = ({ url }) => {
   const bankSlug = url.searchParams.get('bank');
@@ -29,13 +30,16 @@ export const POST: APIRoute = async ({ request }) => {
     fieldMap?: unknown;
     fromAccount?: string | null;
     toAccount?: string | null;
-    // HDD-TODO #177 — a live reference to a card_accounts row, mutually
+    // HDD-TODO #117 — a live reference to a card_accounts row, mutually
     // exclusive with fromAccount/toAccount respectively.
     fromAccountMappingId?: number | null;
     toAccountMappingId?: number | null;
+    // #262 — Firefly ids of fromAccount/toAccount picked from the live list.
+    fromAccountId?: unknown;
+    toAccountId?: unknown;
     descriptionTemplate?: string | null;
     cardResolvesSide?: 'source' | 'destination' | 'none';
-    direction?: 'withdrawal' | 'deposit' | 'transfer';
+    direction?: (typeof TYPE_DIRECTIONS)[number];
     autoApprove?: boolean;
     staticCurrency?: string | null;
     staticAmount?: string | null;
@@ -55,6 +59,9 @@ export const POST: APIRoute = async ({ request }) => {
     if (body[field] == null) return new Response(`${field} is required`, { status: 400 });
   }
 
+  if (body.direction != null && !TYPE_DIRECTIONS.includes(body.direction)) {
+    return new Response(`direction must be one of ${TYPE_DIRECTIONS.join(', ')}`, { status: 400 });
+  }
   const staticAmount = parseStaticAmount(body.staticAmount);
   if (staticAmount === undefined) return new Response('staticAmount must be a positive decimal', { status: 400 });
   try {
@@ -66,13 +73,21 @@ export const POST: APIRoute = async ({ request }) => {
   const bank = db.select({ slug: banks.slug }).from(banks).where(eq(banks.slug, body.bankSlug!)).get();
   if (!bank) return new Response('Bank not found', { status: 404 });
 
-  // HDD-TODO #177 — mutual exclusivity + same-bank validation for the two
+  // HDD-TODO #117 — mutual exclusivity + same-bank validation for the two
   // mapping-id fields, same pattern as POST /api/card-accounts.
   if (body.fromAccount != null && body.fromAccountMappingId != null) {
     return new Response('fromAccount and fromAccountMappingId are mutually exclusive', { status: 400 });
   }
   if (body.toAccount != null && body.toAccountMappingId != null) {
     return new Response('toAccount and toAccountMappingId are mutually exclusive', { status: 400 });
+  }
+  const fromAccountId = parsePickedId(body.fromAccountId);
+  const toAccountId = parsePickedId(body.toAccountId);
+  if (fromAccountId === undefined || toAccountId === undefined) {
+    return new Response('fromAccountId/toAccountId must be a positive integer or null', { status: 400 });
+  }
+  if ((fromAccountId != null && body.fromAccount == null) || (toAccountId != null && body.toAccount == null)) {
+    return new Response('fromAccountId/toAccountId need their account name', { status: 400 });
   }
   for (const mappingId of [body.fromAccountMappingId, body.toAccountMappingId]) {
     if (mappingId == null) continue;
@@ -100,6 +115,8 @@ export const POST: APIRoute = async ({ request }) => {
     toAccount: body.toAccount ?? null,
     fromAccountMappingId: body.fromAccountMappingId ?? null,
     toAccountMappingId: body.toAccountMappingId ?? null,
+    fromAccountId,
+    toAccountId,
     descriptionTemplate: body.descriptionTemplate ?? null,
     cardResolvesSide: body.cardResolvesSide ?? 'none',
     direction: body.direction!,

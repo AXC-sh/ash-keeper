@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 
-// HDD-TODO #50 — a mobile bottom-sheet Drawer's own scrollable body
+// HDD-TODO #49 — a mobile bottom-sheet Drawer's own scrollable body
 // silently swallows a downward swipe once it's already at scrollTop 0:
 // there's nothing left to scroll, so the touch gesture reads as inert
 // instead of closing the sheet (the behavior a user expects from a native
@@ -12,7 +12,7 @@ import { useEffect, useRef } from 'preact/hooks';
 // normal scroll gesture and must keep scrolling the content, not close
 // the sheet.
 //
-// HDD-TODO #50 follow-up (nested Drawers): a bare `.ant-drawer-body`
+// HDD-TODO #49 follow-up (nested Drawers): a bare `.ant-drawer-body`
 // class-selector match is ambiguous when one bottom Drawer is opened from
 // within another (e.g. TypeBuilder opened from inside Settings — both
 // mounted, both with their own `useSwipeToClose` instance `active`).
@@ -28,7 +28,7 @@ import { useEffect, useRef } from 'preact/hooks';
 // DrawerPanel.js: `clsx(`${prefixCls}-body`, mergedClassNames.body)`).
 // `closest()` then only ever matches the body that carries this
 // instance's own class, never a different, stacked Drawer's body.
-// HDD-TODO #193 follow-up (nested scroll region): the scope-classed
+// HDD-TODO #133 follow-up (nested scroll region): the scope-classed
 // element is the Drawer's own `.ant-drawer-body` — but when the Drawer's
 // content has its *own* inner scrollable region (e.g. FireflyAccountSelect's
 // account list, `overflowY: auto` inside the panel), the outer body never

@@ -1,18 +1,18 @@
-// HDD-TODO #165/#166 — route-level tests for bulk-import commit. Same
+// HDD-TODO #105/#106 — route-level tests for bulk-import commit. Same
 // isolated-temp-DB approach as card-accounts.test.ts/edit-manual-override.test.ts
 // (see those files' own header comments for why an Astro route needs this
 // instead of the injectable-db pattern actions.ts's own tests use).
 //
-// #165 — the commit loop must re-check duplicate status live against each
+// #105 — the commit loop must re-check duplicate status live against each
 // row's own dedupKey, authoritatively overriding the previewDuplicate flag
 // frozen at staging time (two overlapping bulk-import batches staged before
 // either commits can both show previewDuplicate:false for the same
 // underlying SMS).
-// #166 — every other status-transition path that lands a message in
+// #106 — every other status-transition path that lands a message in
 // auto_approved/pending_review runs the per-message enrichment step
-// afterward; import/commit.ts was the one path that skipped it. #166's
+// afterward; import/commit.ts was the one path that skipped it. #106's
 // original subject (resolveBaseAmount) was removed with
-// track_available_balance in #236, so the enrichment step these tests now
+// track_available_balance in #167, so the enrichment step these tests now
 // assert on is the auto-tag-rules work's applyAutoTagRules — same branch, same ordering,
 // same transaction scope.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -95,7 +95,7 @@ function insertLiveMessage(dedupKey: string) {
 }
 
 describe('POST /api/import/commit', () => {
-  // HDD-TODO #165
+  // HDD-TODO #105
   it('commits a staged row with previewDuplicate:false to duplicate when a live row with the same dedupKey exists (overlapping-batch scenario)', async () => {
     const { db } = dbModule;
     const { messages } = schema;
@@ -124,7 +124,7 @@ describe('POST /api/import/commit', () => {
     expect(updated.status).toBe('pending_review');
   });
 
-  // HDD-TODO #166. Asserts only the messageId arg, not the db object
+  // HDD-TODO #106. Asserts only the messageId arg, not the db object
   // identity — since the follow-up transaction fix below, the
   // enrichment step is called with the per-row db.transaction()'s own
   // `tx`, not the outer `dbModule.db` reference, so a strict deep-equal on

@@ -1,4 +1,4 @@
-// HDD-TODO #177 — route-level tests for card-accounts' new mapping-chain
+// HDD-TODO #117 — route-level tests for card-accounts' new mapping-chain
 // fields (targetMappingId, nullable accountName) and the mandatory
 // delete-block pre-check. No existing precedent in this codebase for
 // testing an Astro API route directly (actions.ts's own logic is tested
@@ -184,7 +184,7 @@ describe('DELETE /api/card-accounts', () => {
     expect(db.select().from(schema.cardAccounts).where(eq(schema.cardAccounts.id, mapping.id)).all()).toHaveLength(1);
   });
 
-  // HDD-TODO #193 — messages.manualFromAccountMappingId/manualToAccountMappingId
+  // HDD-TODO #133 — messages.manualFromAccountMappingId/manualToAccountMappingId
   // are the same live-reference pattern one level down from messageTypes'
   // fromAccountMappingId/toAccountMappingId (checked above); a message row
   // referencing a mapping must block the delete too.
@@ -221,5 +221,27 @@ describe('DELETE /api/card-accounts', () => {
     expect(res.status).toBe(409);
     const body = await res.json();
     expect(body.referencingMessages).toHaveLength(1);
+  });
+});
+
+// #262 — the Settings card-mapping picker sends the picked account's Firefly id beside its name.
+describe('POST /api/card-accounts — picked Firefly id', () => {
+  it('stores accountId with accountName', async () => {
+    const res = await route.POST({
+      request: jsonRequest({ bankSlug: 'example-bank', kind: 'card', identifier: '1234', accountName: 'Placeholder Bank', accountId: 1 }),
+    } as any);
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ accountName: 'Placeholder Bank', accountId: 1 });
+  });
+
+  it('refuses an accountId without accountName', async () => {
+    const { db } = dbModule;
+    const [target] = db.insert(schema.cardAccounts).values({
+      bankSlug: 'example-bank', kind: 'account', identifier: 'x', accountName: 'Home Account', createdAt: Date.now(),
+    }).returning().all();
+    const res = await route.POST({
+      request: jsonRequest({ bankSlug: 'example-bank', kind: 'card', identifier: '1234', targetMappingId: target.id, accountId: 1 }),
+    } as any);
+    expect(res.status).toBe(400);
   });
 });

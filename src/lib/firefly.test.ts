@@ -129,7 +129,7 @@ describe('buildTransactionPayload', () => {
       ['10.07.2031', '2031-07-10'],
       ['10-Jul-2031', '2031-07-10'],
       ['10-JUL-2031', '2031-07-10'],
-      // HDD-TODO #155 — Arabic month name, Example Bank Jordan SMS format
+      // HDD-TODO #95 — Arabic month name, Example Bank Jordan SMS format
       ['25-تموز-2031', '2031-07-25'],
     ];
     for (const [extractedDate, expected] of cases) {
@@ -143,7 +143,7 @@ describe('buildTransactionPayload', () => {
     }
   });
 
-  it('item 9.11 (HDD-TODO #154/#155) — reproduces a real message: Arabic month + Arabic currency name, given the currency-overrides map', () => {
+  it('item 9.11 (HDD-TODO #94/#95) — reproduces a real message: Arabic month + Arabic currency name, given the currency-overrides map', () => {
     const tx = buildTransactionPayload(
       {
         ...base,
@@ -203,7 +203,7 @@ describe('buildTransactionPayload', () => {
     expect(tx.description).toBe('42.500 JOD at SUPERMART (card 1234)');
   });
 
-  it('{merchant} is a permanent backward-compat alias for {to_account} (HDD-TODO #37 — existing stored templates may still use it)', () => {
+  it('{merchant} is a permanent backward-compat alias for {to_account} (HDD-TODO #36 — existing stored templates may still use it)', () => {
     const tx = buildTransactionPayload(
       { ...base, extractedToAccount: 'SUPERMART', extractedCard: '1234' },
       { name: 'Card purchase', direction: 'withdrawal', descriptionTemplate: '{amount} {currency} at {merchant} (card {card})' },
@@ -328,7 +328,7 @@ describe('buildTransactionPayload', () => {
     expect(tx.description).toBe('42.500 JOD');
   });
 
-  // HDD-TODO #229
+  // HDD-TODO #160
   it('sets tx.category_name to the trimmed category when present', () => {
     const tx = buildTransactionPayload(
       { ...base, category: '  Groceries  ' },
@@ -376,7 +376,7 @@ describe('buildTransactionPayload', () => {
   });
 });
 
-describe('normalizeExtractedDate — Arabic month names (HDD-TODO #155)', () => {
+describe('normalizeExtractedDate — Arabic month names (HDD-TODO #95)', () => {
   it('parses a real Arabic-month date exactly', () => {
     expect(normalizeExtractedDate('25-تموز-2031')).toBe('2031-07-25');
   });
@@ -406,7 +406,7 @@ describe('normalizeExtractedDate — Arabic month names (HDD-TODO #155)', () => 
   });
 });
 
-describe('normalizeExtractedCurrency (HDD-TODO #154, currency overrides feature)', () => {
+describe('normalizeExtractedCurrency (HDD-TODO #94, currency overrides feature)', () => {
   // The 3 pre-existing hardcoded entries, now passed explicitly as the
   // overrides map instead of living in a module-level ARABIC_CURRENCY
   // constant — mirrors the 3 rows migration 0023 seeds into the real DB.
@@ -444,7 +444,7 @@ describe('normalizeExtractedCurrency (HDD-TODO #154, currency overrides feature)
   });
 });
 
-describe('updateTransaction (HDD-TODO #157)', () => {
+describe('updateTransaction (HDD-TODO #97)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -490,7 +490,7 @@ describe('updateTransaction (HDD-TODO #157)', () => {
   });
 });
 
-describe('deleteTransaction (HDD-TODO #157)', () => {
+describe('deleteTransaction (HDD-TODO #97)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -546,7 +546,7 @@ describe('normalizeFireflyUrl', () => {
   });
 });
 
-describe('buildTransactionPayload — splits (HDD-TODO #330)', () => {
+describe('buildTransactionPayload — splits (HDD-TODO #200)', () => {
   const msg = {
     id: 7, smsTs: '2031-06-06T10:32:00+03:00', smsBody: 'sms',
     extractedAmount: '20.000', extractedCurrency: 'JOD', computedBaseAmount: null,
@@ -635,7 +635,7 @@ describe('buildTransactionPayload — splits (HDD-TODO #330)', () => {
   });
 });
 
-describe('withExplicitClears (HDD-TODO #331 — PUT only)', () => {
+describe('withExplicitClears (HDD-TODO #201 — PUT only)', () => {
   const msg = {
     id: 7, smsTs: '2031-06-06T10:32:00+03:00', smsBody: 'sms',
     extractedAmount: '20.000', extractedCurrency: 'JOD', computedBaseAmount: null,
@@ -664,7 +664,7 @@ describe('withExplicitClears (HDD-TODO #331 — PUT only)', () => {
   });
 });
 
-describe('Firefly error messages carry Firefly\'s own text (HDD-TODO #359)', () => {
+describe('Firefly error messages carry Firefly\'s own text (HDD-TODO #229)', () => {
   afterEach(() => vi.unstubAllGlobals());
   const reply = (status: number, body: string) =>
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status, statusText: 'X', text: async () => body }));

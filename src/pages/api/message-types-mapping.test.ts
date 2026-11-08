@@ -1,4 +1,4 @@
-// HDD-TODO #177 — route-level tests for message-types' new
+// HDD-TODO #117 — route-level tests for message-types' new
 // fromAccountMappingId/toAccountMappingId fields: mutual exclusivity with
 // fromAccount/toAccount, same-bank validation, and the bank-move 409 block
 // when a live mapping reference is set. Same isolated-temp-DB approach as
@@ -184,7 +184,7 @@ describe('PUT /api/message-types/[id] — mapping-id validation and bank-move gu
   });
 });
 
-describe('#335 staticAmount validation', () => {
+describe('#205 staticAmount validation', () => {
   it('POST rejects a non-positive/non-decimal value, trims a valid one, stores empty as null', async () => {
     for (const bad of ['abc', '-1', '0', '1e3']) {
       const res = await indexRoute.POST({ request: jsonRequest({ ...baseTypeBody, bankSlug: 'example-bank', staticAmount: bad }) } as any);
@@ -216,5 +216,38 @@ describe('#335 staticAmount validation', () => {
     expect(stored()).toBeNull();
     await put({ staticAmount: '4' });
     expect(stored()).toBe('4');
+  });
+});
+
+// #262 — the TypeBuilder From/To pickers send the picked account's Firefly id beside its name.
+describe('message types remember a picked Firefly id', () => {
+  const put = (id: number, body: unknown) => idRoute.PUT({
+    params: { id: String(id) },
+    request: new Request(`http://localhost/api/message-types/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  } as any);
+
+  it('POST stores fromAccountId/toAccountId with their names; PUT with a name and no id clears it', async () => {
+    const res = await indexRoute.POST({
+      request: jsonRequest({ ...baseTypeBody, bankSlug: 'example-bank', fromAccount: 'Home Account', fromAccountId: 5, toAccount: 'Placeholder Person', toAccountId: 12 }),
+    } as any);
+    expect(res.status).toBe(201);
+    const created = await res.json();
+    expect(created).toMatchObject({ fromAccountId: 5, toAccountId: 12 });
+
+    expect((await put(created.id, { name: 'Renamed' })).status).toBe(200);
+    expect(dbModule.db.select().from(schema.messageTypes).where(eq(schema.messageTypes.id, created.id)).get())
+      .toMatchObject({ fromAccountId: 5, toAccountId: 12 });
+
+    expect((await put(created.id, { toAccount: 'Placeholder Person', toAccountId: 11 })).status).toBe(200);
+    expect((await put(created.id, { fromAccount: 'Typed Name' })).status).toBe(200);
+    expect(dbModule.db.select().from(schema.messageTypes).where(eq(schema.messageTypes.id, created.id)).get())
+      .toMatchObject({ fromAccount: 'Typed Name', fromAccountId: null, toAccountId: 11 });
+  });
+
+  it('refuses an id without its name, or one that is not a positive integer', async () => {
+    for (const extra of [{ fromAccountId: 5 }, { fromAccount: 'Home Account', fromAccountId: '5' }]) {
+      const res = await indexRoute.POST({ request: jsonRequest({ ...baseTypeBody, bankSlug: 'example-bank', ...extra }) } as any);
+      expect(res.status).toBe(400);
+    }
   });
 });

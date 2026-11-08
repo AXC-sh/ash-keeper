@@ -1,4 +1,4 @@
--- HDD-TODO #37 — unify source_account/destination_account and
+-- HDD-TODO #36 — unify source_account/destination_account and
 -- the account/merchant field vocabulary into from_account/to_account.
 -- account_resolves_side is dropped: side is now implicit in which field is
 -- tagged (from_account always resolves source, to_account always resolves
@@ -38,7 +38,7 @@ UPDATE `message_types` SET
   `field_map` = '{"amount":"amount","from_account":"from_account","to_account":"to_account","available_balance":"available_balance"}'
 WHERE `id` = 15;
 --> statement-breakpoint
--- id 19 "Salary": account -> from_account. Note (see HDD-TODO #37 report):
+-- id 19 "Salary": account -> from_account. Note (see HDD-TODO #36 report):
 -- the captured account number here is actually the destination (Home Account)
 -- number in a different digit grouping (\d{3}\*\d{4}) than the one
 -- card_accounts mapping that exists (\d{4}\*\d{3}) — this capture has
@@ -46,7 +46,7 @@ WHERE `id` = 15;
 -- so this is a mechanical key rename only, not a behavior change.
 UPDATE `message_types` SET `field_map` = '{"currency":"currency","amount":"amount","account":"from_account","date":"date"}' WHERE `id` = 19;
 --> statement-breakpoint
--- HDD-TODO #37 — Savings Jar's own masked account number had no card_accounts
+-- HDD-TODO #36 — Savings Jar's own masked account number had no card_accounts
 -- mapping row at all (only Home Account's "0000*500" existed); the bidirectional
 -- fix above needs one to resolve the Savings Jar->Home Account direction's source
 -- and the Home Account->Savings Jar direction's destination.

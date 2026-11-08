@@ -1,9 +1,10 @@
 import type { APIRoute } from 'astro';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../../../db/index.js';
-import { messageTypes, messages, banks, cardAccounts, autoTagRules } from '../../../db/schema.js';
+import { messageTypes, messages, banks, cardAccounts, autoTagRules, TYPE_DIRECTIONS } from '../../../db/schema.js';
 import { reevaluatePendingTriage } from '../../../lib/actions.js';
 import { parseStaticAmount } from '../../../lib/splits.js';
+import { parsePickedId } from '../../../lib/new-account.js';
 
 export const GET: APIRoute = ({ params }) => {
   const id = Number(params.id);
@@ -29,13 +30,16 @@ export const PUT: APIRoute = async ({ params, request }) => {
     fieldMap?: unknown;
     fromAccount?: string | null;
     toAccount?: string | null;
-    // HDD-TODO #177 — a live reference to a card_accounts row, mutually
+    // HDD-TODO #117 — a live reference to a card_accounts row, mutually
     // exclusive with fromAccount/toAccount respectively.
     fromAccountMappingId?: number | null;
     toAccountMappingId?: number | null;
+    // #262 — Firefly ids of fromAccount/toAccount picked from the live list.
+    fromAccountId?: unknown;
+    toAccountId?: unknown;
     descriptionTemplate?: string | null;
     cardResolvesSide?: 'source' | 'destination' | 'none';
-    direction?: 'withdrawal' | 'deposit' | 'transfer';
+    direction?: (typeof TYPE_DIRECTIONS)[number];
     autoApprove?: boolean;
     ignored?: boolean;
     staticCurrency?: string | null;
@@ -51,6 +55,9 @@ export const PUT: APIRoute = async ({ params, request }) => {
     return new Response('Invalid JSON body', { status: 400 });
   }
 
+  if (body.direction != null && !TYPE_DIRECTIONS.includes(body.direction)) {
+    return new Response(`direction must be one of ${TYPE_DIRECTIONS.join(', ')}`, { status: 400 });
+  }
   if (body.pattern != null) {
     try {
       new RegExp(body.pattern, 'u');
@@ -64,7 +71,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
   // (bankSlug, kind, identifier), not by message_type id, so moving a type
   // doesn't move or orphan any mapping.
   const bankChanged = body.bankSlug != null && body.bankSlug !== existing.bankSlug;
-  // HDD-TODO #177, decision 7 — a type holding a live mapping reference on
+  // HDD-TODO #117, decision 7 — a type holding a live mapping reference on
   // either side can't move bank until the reference is cleared first (a
   // separate, prior PUT) — blocked here rather than silently nulling the
   // reference or allowing a cross-bank dangling pointer. Checked against
@@ -89,7 +96,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
     sortOrderOnBankChange = (maxOrderRow?.max ?? -1) + 1;
   }
 
-  // HDD-TODO #177 — mutual exclusivity + same-bank validation for the two
+  // HDD-TODO #117 — mutual exclusivity + same-bank validation for the two
   // mapping-id fields, computed against the *effective* post-update value
   // (existing row merged with this request's changes), not just the raw
   // body — otherwise a PUT that sets fromAccount without also clearing an
@@ -105,6 +112,17 @@ export const PUT: APIRoute = async ({ params, request }) => {
   }
   if (effectiveToAccount != null && effectiveToAccountMappingId != null) {
     return new Response('toAccount and toAccountMappingId are mutually exclusive', { status: 400 });
+  }
+  // #262 — a picked id follows its name: a name sent without one clears it.
+  const effectiveId = (nameKey: 'fromAccount' | 'toAccount', idKey: 'fromAccountId' | 'toAccountId') =>
+    nameKey in body || idKey in body ? parsePickedId(body[idKey]) : existing[idKey];
+  const effectiveFromAccountId = effectiveId('fromAccount', 'fromAccountId');
+  const effectiveToAccountId = effectiveId('toAccount', 'toAccountId');
+  if (effectiveFromAccountId === undefined || effectiveToAccountId === undefined) {
+    return new Response('fromAccountId/toAccountId must be a positive integer or null', { status: 400 });
+  }
+  if ((effectiveFromAccountId != null && effectiveFromAccount == null) || (effectiveToAccountId != null && effectiveToAccount == null)) {
+    return new Response('fromAccountId/toAccountId need their account name', { status: 400 });
   }
   for (const mappingId of [effectiveFromAccountMappingId, effectiveToAccountMappingId]) {
     if (mappingId == null) continue;
@@ -127,6 +145,8 @@ export const PUT: APIRoute = async ({ params, request }) => {
     ...('toAccount' in body && { toAccount: body.toAccount ?? null }),
     ...('fromAccountMappingId' in body && { fromAccountMappingId: body.fromAccountMappingId ?? null }),
     ...('toAccountMappingId' in body && { toAccountMappingId: body.toAccountMappingId ?? null }),
+    fromAccountId: effectiveFromAccountId,
+    toAccountId: effectiveToAccountId,
     ...('descriptionTemplate' in body && { descriptionTemplate: body.descriptionTemplate ?? null }),
     ...(body.cardResolvesSide != null && { cardResolvesSide: body.cardResolvesSide }),
     ...(body.direction != null && { direction: body.direction }),

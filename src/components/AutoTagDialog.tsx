@@ -8,7 +8,7 @@ import { useIsMobile } from './useIsMobile.js';
 import { formatFriendlyDateTime } from '../lib/format-date.js';
 import { STATUS_PILL_TAG_STYLE } from './StatusPill.jsx';
 
-// HDD-TODO #339 — History "Auto Tag" popup. Tab 1 previews (dryRun) then
+// HDD-TODO #209 — History "Auto Tag" popup. Tab 1 previews (dryRun) then
 // applies the matching auto-tag rules; tab 2 is hand-tagging for split rows.
 
 export interface AutoTagRow {

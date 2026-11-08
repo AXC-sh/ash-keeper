@@ -4,12 +4,15 @@ import { ReviewTable } from '../components/ReviewTable.jsx';
 import TableSkeleton from '../components/TableSkeleton.astro';
 import { db } from '../db/index.js';
 import { messages, messageTypes, settings, cardAccounts, accountOverrides } from '../db/schema.js';
-import { eq, or, desc, getTableColumns } from 'drizzle-orm';
+import { eq, or, desc } from 'drizzle-orm';
+import { messageListColumns } from '../lib/message-list-columns.js';
 import { attachResolvedFrom, attachResolvedTo } from '../lib/resolve-accounts.js';
+import { attachDecidedDirection } from '../lib/dynamic-direction.js';
+import { attachAutoApproveTrail } from '../lib/auto-approve.js';
 import { loadCurrencyOverrides } from '../lib/fx.js';
 
 const rawPending = db.select({
-  ...getTableColumns(messages),
+  ...messageListColumns,
   typeName: messageTypes.name,
   typeFromAccount: messageTypes.fromAccount,
   typeToAccount: messageTypes.toAccount,
@@ -17,6 +20,8 @@ const rawPending = db.select({
   typeDirection: messageTypes.direction,
   typeFromAccountMappingId: messageTypes.fromAccountMappingId,
   typeToAccountMappingId: messageTypes.toAccountMappingId,
+  typeFromAccountId: messageTypes.fromAccountId,
+  typeToAccountId: messageTypes.toAccountId,
 })
   .from(messages)
   .leftJoin(messageTypes, eq(messages.typeId, messageTypes.id))
@@ -25,12 +30,12 @@ const rawPending = db.select({
   .all();
 const allMappings = db.select().from(cardAccounts).all();
 const allOverrides = db.select().from(accountOverrides).all();
-const pending = attachResolvedTo(attachResolvedFrom(rawPending, allMappings, allOverrides), allMappings, allOverrides);
+const pending = attachAutoApproveTrail(await attachDecidedDirection(attachResolvedTo(attachResolvedFrom(rawPending, allMappings, allOverrides), allMappings, allOverrides), db), db);
 
 const settingsRow = db.select({ preferredCurrency: settings.preferredCurrency, fireflyUrl: settings.fireflyUrl }).from(settings).where(eq(settings.id, 1)).get();
 const preferredCurrency = settingsRow?.preferredCurrency ?? 'JOD';
 const fireflyUrl = settingsRow?.fireflyUrl ?? '';
-// HDD-TODO #158 UI follow-up — same registry the backend already
+// HDD-TODO #98 UI follow-up — same registry the backend already
 // normalizes against (actions.ts's assertBaseAmountResolved); without this
 // the Review UI's foreign-currency decision compares the raw extracted
 // string instead of the normalized ISO code.

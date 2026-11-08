@@ -76,7 +76,7 @@ interface Props {
 export function SearchPalette({ onClose, activeTab }: Props) {
   const isMobile = useIsMobile();
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
   const obfuscateBalance = useBalanceObfuscation();
   const [query, setQuery] = useState('');

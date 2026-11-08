@@ -16,7 +16,7 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
 ---
 
 <!DOCTYPE html>
-<!-- HDD-TODO #79 — the white flash the owner sees survives an emptied
+<!-- HDD-TODO #78 — the white flash the owner sees survives an emptied
      cache + hard reload on the real Tunnel URL, meaning it happens
      *before any HTML byte has even arrived* (TTFB gap) — the inline
      `style="background-color:#000"` below can't reach that, since the
@@ -41,7 +41,7 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <!-- Fonts: Cinzel (default), IBM Plex Sans, Geist, JetBrains Mono, Geist Mono,
          Tajawal, Cairo, Noto Sans Arabic, Kawkab Mono — all self-hosted as of
-         HDD-TODO #80 (previously a Google Fonts CDN <link>; see
+         HDD-TODO #79 (previously a Google Fonts CDN <link>; see
          src/styles/fonts.css for the @font-face declarations and
          public/fonts/<family-slug>/LICENSE.txt for per-family OFL
          provenance, fetched from Google Fonts' own download API). No
@@ -53,12 +53,12 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
          documented in fonts.css itself now — this is what backs the
          font-weight slider in SettingsPopup's AppearancePane (item HDD-TODO
          #12); the slider snaps to exactly these values per font, see
-         FONT_WEIGHTS in SettingsPopup.tsx. -->
+         FONT_WEIGHTS in SettingsPopup.tsx. #251: families are variable fonts now (range in fonts.css). -->
     <!-- Apply stored appearance prefs before first paint to avoid FOUC -->
     <script is:inline>
       (function () {
         try {
-          // HDD-TODO #81 — a value stored before this ticket may still carry
+          // HDD-TODO #80 — a value stored before this ticket may still carry
           // the old ", 'Noto Sans Arabic'" segment (app-wide fallback moved
           // to .ak-sms-text in global.css); strip it so a returning user's
           // pre-paint font-family doesn't re-apply it app-wide. Mirrors
@@ -73,7 +73,7 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
           var f = localStorage.getItem('ashkeeper-font');
           if (f) f = stripArabicFallback(f);
           var fa = localStorage.getItem('ashkeeper-font-arabic');
-          // HDD-TODO #81/revised — before this fix, the Arabic dropdown wrote
+          // HDD-TODO #80/revised — before this fix, the Arabic dropdown wrote
           // into the same 'ashkeeper-font' key as the Latin one (shared
           // app-wide --font-family). A returning user who'd picked an Arabic
           // font under that old design would otherwise have it silently keep
@@ -99,6 +99,8 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
           if (fs) document.documentElement.style.setProperty('--font-size-root', fs + 'px');
           var fw = localStorage.getItem('ashkeeper-font-weight');
           if (fw) document.documentElement.style.setProperty('--font-weight-root', fw);
+          var fwa = localStorage.getItem('ashkeeper-font-weight-arabic');
+          if (fwa) document.documentElement.style.setProperty('--font-weight-arabic', fwa);
         } catch (_) {}
       })();
     </script>
@@ -129,7 +131,7 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
 
     <!-- Tab nav — z-index above canvas. Tab links hide below sm: (640px) —
          the bottom nav below takes over navigation on mobile so the top
-         bar never has to wrap or scroll horizontally. HDD-TODO #231 —
+         bar never has to wrap or scroll horizontally. HDD-TODO #162 —
          max-width raised 1440px -> 1656px (+15%); kept in sync with
          <main>'s own max-width below, same as before. Popups (Modal/
          Drawer) are excluded by construction — antd sizes those on their
@@ -190,7 +192,7 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
                client:only too — see the hydration rule this file already
                documents just below. -->
           <BalanceObfuscationToggle client:only="preact" />
-          <!-- Item #33 — now renders an antd icon (SettingOutlined) unconditionally,
+          <!-- Item #32 — now renders an antd icon (SettingOutlined) unconditionally,
                not just behind the `open` gate SettingsPopup itself sits behind, so
                this island touches antd/React-compat on every load and needs
                client:only, not client:load — see the hydration rule in CLAUDE.md /
@@ -248,14 +250,14 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
       </a>
     </nav>
 
-    <!-- HDD-TODO #243 — publish the bottom nav's *measured* height as
+    <!-- HDD-TODO #174 — publish the bottom nav's *measured* height as
          --ak-bottom-nav-height so anything pinned just above it (currently
          only ReviewTable's .ak-bulk-actions-bar; see global.css) can sit
          flush against it by construction instead of guessing a constant.
          offsetHeight already includes the nav's own
          `padding-bottom: env(safe-area-inset-bottom)` above, so consumers
          must use this variable alone and must NOT add env(safe-area-inset-
-         bottom) again on top of it — that was the original bug (#243).
+         bottom) again on top of it — that was the original bug (#174).
          The nav's rendered height is not fixed: the Settings > Appearance
          font-size slider changes --font-size-root, which changes html's
          root font-size, which changes the nav links' computed `.75rem`

@@ -146,7 +146,7 @@ describe('approveMessage', () => {
     expect(msg.status).toBe('pending_review');
   });
 
-  it('HDD-TODO #158 — does not throw MissingBaseAmountError for an Arabic currency name that normalizes to the base currency', async () => {
+  it('HDD-TODO #98 — does not throw MissingBaseAmountError for an Arabic currency name that normalizes to the base currency', async () => {
     const mockFetch = vi.mocked(fetch);
     mockFetch.mockResolvedValue({
       ok: true,
@@ -218,12 +218,12 @@ describe('approveMessage', () => {
 
     await approveMessage(row.id, { db });
 
-    const [, options] = mockFetch.mock.calls[0];
+    const [, options] = mockFetch.mock.calls.find(([, o]) => (o as RequestInit | undefined)?.body)!; // #262: a GET of the accounts list may come first
     const sentPayload = JSON.parse((options as RequestInit).body as string);
     expect(sentPayload.transactions[0].destination_name).toBe('SKLEP SPOZYWCZY');
   });
 
-  it('HDD-TODO #177 — buildFireflyPayloadForMessage resolves a card mapping through a chain (mapping A -> mapping B) to B\'s accountName', async () => {
+  it('HDD-TODO #117 — buildFireflyPayloadForMessage resolves a card mapping through a chain (mapping A -> mapping B) to B\'s accountName', async () => {
     const mockFetch = vi.mocked(fetch);
     mockFetch.mockResolvedValue({
       ok: true,
@@ -242,12 +242,12 @@ describe('approveMessage', () => {
     const id = insertPendingMessage(db, typeRow.id);
     await approveMessage(id, { db });
 
-    const [, options] = mockFetch.mock.calls[0];
+    const [, options] = mockFetch.mock.calls.find(([, o]) => (o as RequestInit | undefined)?.body)!; // #262: a GET of the accounts list may come first
     const sentPayload = JSON.parse((options as RequestInit).body as string);
     expect(sentPayload.transactions[0].source_name).toBe('Main Card Chained');
   });
 
-  it('HDD-TODO #177 — a chain past MAX_MAPPING_CHAIN_DEPTH fails loud: post_failed, not silently posted under the type\'s static fromAccount', async () => {
+  it('HDD-TODO #117 — a chain past MAX_MAPPING_CHAIN_DEPTH fails loud: post_failed, not silently posted under the type\'s static fromAccount', async () => {
     // A card_accounts row referencing a nonexistent target is not
     // constructible at all (FK-enforced, and the mandatory delete-block on
     // DELETE /api/card-accounts prevents removing a still-referenced row) —
@@ -285,7 +285,7 @@ describe('approveMessage', () => {
 
     await expect(approveMessage(id, { db })).rejects.toThrow();
 
-    const [, options] = mockFetch.mock.calls[0];
+    const [, options] = mockFetch.mock.calls.find(([, o]) => (o as RequestInit | undefined)?.body)!; // #262: a GET of the accounts list may come first
     const sentPayload = JSON.parse((options as RequestInit).body as string);
     expect(sentPayload.transactions[0].source_name).toBeUndefined();
 
@@ -293,7 +293,7 @@ describe('approveMessage', () => {
     expect(msg.status).toBe('post_failed');
   });
 
-  it('HDD-TODO #177 — a type\'s static fromAccount resolves through a live mapping reference when no card/account tag applies', async () => {
+  it('HDD-TODO #117 — a type\'s static fromAccount resolves through a live mapping reference when no card/account tag applies', async () => {
     const mockFetch = vi.mocked(fetch);
     mockFetch.mockResolvedValue({
       ok: true,
@@ -310,7 +310,7 @@ describe('approveMessage', () => {
     const id = insertPendingMessage(db, typeRow.id);
     await approveMessage(id, { db });
 
-    const [, options] = mockFetch.mock.calls[0];
+    const [, options] = mockFetch.mock.calls.find(([, o]) => (o as RequestInit | undefined)?.body)!; // #262: a GET of the accounts list may come first
     const sentPayload = JSON.parse((options as RequestInit).body as string);
     expect(sentPayload.transactions[0].source_name).toBe('Home Account Via Mapping');
   });
@@ -354,12 +354,12 @@ describe('approveMessage', () => {
 
     await approveMessage(id, { db });
 
-    const [, options] = mockFetch.mock.calls[0];
+    const [, options] = mockFetch.mock.calls.find(([, o]) => (o as RequestInit | undefined)?.body)!; // #262: a GET of the accounts list may come first
     const sentPayload = JSON.parse((options as RequestInit).body as string);
     expect(sentPayload.transactions[0].notes).toBe('lent to a colleague');
   });
 
-  // HDD-TODO #229
+  // HDD-TODO #160
   it('includes category and tags in the posted Firefly payload', async () => {
     const mockFetch = vi.mocked(fetch);
     mockFetch.mockResolvedValue({
@@ -376,7 +376,7 @@ describe('approveMessage', () => {
 
     await approveMessage(id, { db });
 
-    const [, options] = mockFetch.mock.calls[0];
+    const [, options] = mockFetch.mock.calls.find(([, o]) => (o as RequestInit | undefined)?.body)!; // #262: a GET of the accounts list may come first
     const sentPayload = JSON.parse((options as RequestInit).body as string);
     expect(sentPayload.transactions[0].category_name).toBe('Groceries');
     expect(sentPayload.transactions[0].tags).toEqual(['expensive', 'reimbursable']);
@@ -447,7 +447,7 @@ describe('bulkApproveMessages', () => {
     }).returning({ id: messages.id }).all();
 
     const result = await bulkApproveMessages({ db });
-    expect(result).toEqual({ sent: 1, failed: 0, skipped: 1 });
+    expect(result).toEqual({ sent: 1, failed: 0, skipped: 1, skippedNeedsDirection: 0, skippedInProgress: 0 });
 
     const sent = db.select().from(messages).where(eq(messages.id, sentId)).get()!;
     expect(sent.status).toBe('approved');
@@ -455,7 +455,7 @@ describe('bulkApproveMessages', () => {
     expect(skipped.status).toBe('pending_review');
   });
 
-  it('HDD-TODO #158 — does not skip a row whose currency is an Arabic name that normalizes to the base currency', async () => {
+  it('HDD-TODO #98 — does not skip a row whose currency is an Arabic name that normalizes to the base currency', async () => {
     // Base currency defaults to JOD; "دينار أردني" normalizes to JOD via the
     // migration-seeded currency_overrides row. Before this fix, the raw-string
     // pre-filter compared 'دينار أردني' !== 'JOD' directly (always true) and
@@ -479,7 +479,7 @@ describe('bulkApproveMessages', () => {
     }).returning({ id: messages.id }).all();
 
     const result = await bulkApproveMessages({ db });
-    expect(result).toEqual({ sent: 1, failed: 0, skipped: 0 });
+    expect(result).toEqual({ sent: 1, failed: 0, skipped: 0, skippedNeedsDirection: 0, skippedInProgress: 0 });
     const sent = db.select().from(messages).where(eq(messages.id, row.id)).get()!;
     expect(sent.status).toBe('approved');
   });
@@ -496,7 +496,7 @@ describe('bulkApproveMessages', () => {
     insertPendingMessage(db, typeRow.id);
 
     const result = await bulkApproveMessages({ db });
-    expect(result).toEqual({ sent: 0, failed: 2, skipped: 0, fireflyStatus: 422 });
+    expect(result).toEqual({ sent: 0, failed: 2, skipped: 0, skippedNeedsDirection: 0, skippedInProgress: 0, fireflyStatus: 422 });
   });
 
   it('item 17 — restricts the batch to the given ids, leaving other eligible rows untouched', async () => {
@@ -511,7 +511,7 @@ describe('bulkApproveMessages', () => {
     const notSelectedId = insertPendingMessage(db, typeRow.id);
 
     const result = await bulkApproveMessages({ db }, [selectedId]);
-    expect(result).toEqual({ sent: 1, failed: 0, skipped: 0 });
+    expect(result).toEqual({ sent: 1, failed: 0, skipped: 0, skippedNeedsDirection: 0, skippedInProgress: 0 });
 
     const selected = db.select().from(messages).where(eq(messages.id, selectedId)).get()!;
     expect(selected.status).toBe('approved');
@@ -1214,7 +1214,7 @@ describe('rematchTriageMessage', () => {
   });
 });
 
-// HDD-TODO #160 — retriageMessage is a manual, operator-forced
+// HDD-TODO #100 — retriageMessage is a manual, operator-forced
 // classification (pick a type by hand for a pending_triage row) — unlike
 // rematchTriageMessage/reevaluatePendingTriage, it's never triggered
 // automatically. Before the fix, it flipped status/typeId without ever
@@ -1320,8 +1320,8 @@ describe('retriageMessage', () => {
   });
 });
 
-// HDD-TODO #157 — editing/deleting an already-posted transaction.
-// HDD-TODO #330 — answers GET /api/v1/transactions/{id} with a group of the
+// HDD-TODO #97 — editing/deleting an already-posted transaction.
+// HDD-TODO #200 — answers GET /api/v1/transactions/{id} with a group of the
 // given journals ([id, order]) and routes every other call to the returned mock.
 const fireflyGroup = (journals: [id: string, order: number][]) => ({
   ok: true,
@@ -1353,7 +1353,7 @@ function insertApprovedMessage(db: ReturnType<typeof makeTestDb>, typeId: number
 
 describe('editPostedMessage', () => {
   let db: ReturnType<typeof makeTestDb>;
-  // HDD-TODO #330 — every edit-posted PUT is preceded by a GET of the group;
+  // HDD-TODO #200 — every edit-posted PUT is preceded by a GET of the group;
   // stubFirefly answers that GET and routes everything else to `put`.
   let put: ReturnType<typeof vi.fn>;
 
@@ -1377,7 +1377,7 @@ describe('editPostedMessage', () => {
     await expect(editPostedMessage(id, { extractedAmount: '50.000' }, { db })).rejects.toThrow(MessageNotPostedError);
   });
 
-  // HDD-TODO #339 (owner Decision 9) — a posted auto_approved row is
+  // HDD-TODO #209 (owner Decision 9) — a posted auto_approved row is
   // editable and becomes approved; a pre-post one is still refused.
   it('accepts a posted auto_approved row (becomes approved) and still refuses a pre-post one', async () => {
     put.mockResolvedValue({ ok: true, text: async () => JSON.stringify({ data: { id: 'ff-original-1' } }) } as Response);
@@ -1439,7 +1439,7 @@ describe('editPostedMessage', () => {
     expect(msg.customNote).toBe('refunded partially');
   });
 
-  // HDD-TODO #229 — editPostedMessage's EditableFields.tags is raw JSON
+  // HDD-TODO #160 — editPostedMessage's EditableFields.tags is raw JSON
   // text (edit-posted.ts's stringify happens before this function is
   // called — see that route's own test coverage for the wire-level
   // string[] contract), so this passes the already-encoded form directly.
@@ -1695,7 +1695,7 @@ describe('sendPostedMessageToReview', () => {
   });
 });
 
-describe('split transactions (HDD-TODO #330)', () => {
+describe('split transactions (HDD-TODO #200)', () => {
   let db: ReturnType<typeof makeTestDb>;
   let typeId: number;
 
@@ -1721,7 +1721,7 @@ describe('split transactions (HDD-TODO #330)', () => {
       transactions: journals.map(([transaction_journal_id, order]) => ({ transaction_journal_id, order })),
     } } }),
   } as Response);
-  const sentBody = () => JSON.parse((vi.mocked(fetch).mock.calls[0][1] as RequestInit).body as string);
+  const sentBody = () => JSON.parse((vi.mocked(fetch).mock.calls.find(([, o]) => (o as RequestInit | undefined)?.body)![1] as RequestInit).body as string);
   const row = (id: number) => db.select().from(messages).where(eq(messages.id, id)).get()!;
   const storedJournalIds = (id: number) => JSON.parse(row(id).splits!).map((p: { journalId?: string }) => p.journalId);
 
@@ -1768,7 +1768,7 @@ describe('split transactions (HDD-TODO #330)', () => {
       expect(storedJournalIds(id)).toEqual(['500', '501']);
     });
 
-    it('#331 POST payload carries no explicit empties (unsplit and split)', async () => {
+    it('#201 POST payload carries no explicit empties (unsplit and split)', async () => {
       vi.mocked(fetch).mockResolvedValue(ffResponse([['500', 0]]));
       const id = insertPendingMessage(db, typeId);
       await approveMessage(id, { db });
@@ -1939,7 +1939,7 @@ describe('split transactions (HDD-TODO #330)', () => {
       expect(put).not.toHaveBeenCalled();
     });
 
-    it('#331 unsplit PUT clears tags/category/notes explicitly when emptied', async () => {
+    it('#201 unsplit PUT clears tags/category/notes explicitly when emptied', async () => {
       const put = stubFirefly([['300', 0]]);
       put.mockResolvedValue(ffResponse([['300', 0]]));
       const id = posted({ category: 'Old', tags: JSON.stringify(['old']), customNote: 'old' });
@@ -1947,7 +1947,7 @@ describe('split transactions (HDD-TODO #330)', () => {
       expect(putBody(put).transactions[0]).toMatchObject({ tags: [], category_name: '', notes: '' });
     });
 
-    it('#331 split PUT sends explicit empties per part, values where set', async () => {
+    it('#201 split PUT sends explicit empties per part, values where set', async () => {
       const put = stubFirefly([['300', 0], ['301', 1]]);
       put.mockResolvedValue(ffResponse([['300', 0], ['301', 1]]));
       const id = posted({ splits: parts(['300', '301'], ['1', null]) });

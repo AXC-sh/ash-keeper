@@ -34,7 +34,7 @@ import { ResizableHeaderCell, withColumnResize } from './ColumnResize.jsx';
 // automatically.
 const RESIZE_EXCLUDED_KEYS = new Set(['smsBodyPreview']);
 
-// HDD-TODO #203 — mobile filter chips, one per filterable column (this
+// HDD-TODO #143 — mobile filter chips, one per filterable column (this
 // table has two). Each `key` matches the column key below; the options,
 // control and match predicate all come from that column.
 const MOBILE_FILTERS: MobileFilterDef[] = [
@@ -50,7 +50,7 @@ interface Message {
   status: string;
   source: string;
   typeName: string | null;
-  // HDD-TODO #176 — always null for a pending_triage row (nothing has
+  // HDD-TODO #116 — always null for a pending_triage row (nothing has
   // matched yet), declared so DiagnoseMatchModal can default its type
   // picker to "nothing selected" the same way it does for Review/History
   // rows that already have one.
@@ -70,7 +70,7 @@ interface Message {
   extractedToAccount: string | null;
   extractedDate: string | null;
   extractedTime: string | null;
-  // HDD-TODO #42 — needed so the new SMS Body column can mask literal
+  // HDD-TODO #41 — needed so the new SMS Body column can mask literal
   // amount/balance substrings the same way SmsBodyModal does. Always null
   // for pending_triage rows today (nothing's been extracted yet at this
   // stage — see the comment on the other extracted* fields above), so the
@@ -211,14 +211,14 @@ export function TriageTable({ initialMessages }: Props) {
   useRemoveSkeleton();
   const cellPaddingPx = useRowSpacingPx();
   const fontSizePx = useFontSizePx();
-  // #205 — buildAmoledTheme() was called fresh on every render (same
-  // uncached-object antd-cssinjs cost as #204's FireflyAccountSelect fix).
+  // #145 — buildAmoledTheme() was called fresh on every render (same
+  // uncached-object antd-cssinjs cost as #144's FireflyAccountSelect fix).
   const theme = useMemo(() => buildAmoledTheme(cellPaddingPx, fontSizePx), [cellPaddingPx, fontSizePx]);
   const { highlightedId } = useJumpToRow();
   // HDD-TODO #23 — see ReviewTable.tsx's identical wiring.
   const {
     widths: columnWidths, setWidth: setColumnWidth, resetWidth: resetColumnWidth,
-    // HDD-TODO #326 — the table-layout: auto -> fixed switchover, and
+    // HDD-TODO #196 — the table-layout: auto -> fixed switchover, and
     // double-click-to-reset's switched-table variant (restores one column
     // to its switchover-measured width).
     seedWidths: seedColumnWidths, resetToDefaultWidth: resetColumnToDefaultWidth,
@@ -231,7 +231,7 @@ export function TriageTable({ initialMessages }: Props) {
     try {
       res = await fetch('/api/messages?status=pending_triage');
     } catch (err) {
-      // #211 — a network-level failure (dropped connection, dev-server
+      // #151 — a network-level failure (dropped connection, dev-server
       // reload mid-request) makes fetch() reject outright rather than
       // resolve with a bad status — must be caught separately from the
       // res.ok branch below, or it throws uncaught and skips the toast.
@@ -321,7 +321,7 @@ export function TriageTable({ initialMessages }: Props) {
   );
 
   // Filter list must match what the column actually renders (typeName,
-  // falling back to bankSlug) — see HDD-TODO #156. Filtering on bankSlug
+  // falling back to bankSlug) — see HDD-TODO #96. Filtering on bankSlug
   // alone only ever offered bank names, never real message types.
   const typeFilters = [...new Set(rows.map((m) => m.typeName ?? m.bankSlug))]
     .sort()
@@ -342,7 +342,7 @@ export function TriageTable({ initialMessages }: Props) {
       // that's the browser's auto-table-layout algorithm, not antd-specific
       // behavior. The actual pixel value below is a floor, not a target;
       // it never needs tuning for label length or font-size changes.
-      // #3/#42 follow-up — see ReviewTable.tsx's identical Message Type
+      // #3/#41 follow-up — see ReviewTable.tsx's identical Message Type
       // column for why: two-word header + sort/filter icons wrapped at the
       // bare `width: 1` floor; onHeaderCell nowrap plus a small width bump
       // fixes it.
@@ -352,7 +352,7 @@ export function TriageTable({ initialMessages }: Props) {
       sorter: (a, b) => a.bankSlug.localeCompare(b.bankSlug),
       filters: typeFilters,
       onFilter: (value, msg) => (msg.typeName ?? msg.bankSlug) === value,
-      // HDD-TODO #83 — MANUAL Tag moved to SmsBodyModal's Source KVP card.
+      // HDD-TODO #82 — MANUAL Tag moved to SmsBodyModal's Source KVP card.
       render: (_, msg) => (
         <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.3 }}>
           <span>{msg.typeName ?? msg.bankSlug}</span>
@@ -365,7 +365,7 @@ export function TriageTable({ initialMessages }: Props) {
       dataIndex: 'smsTs',
       key: 'dateTime',
       align: 'right',
-      // #3/#42 follow-up — see ReviewTable.tsx's identical Date/Time column
+      // #3/#41 follow-up — see ReviewTable.tsx's identical Date/Time column
       // for why: multi-word header + sort icon wrapped at the bare
       // `width: 1` floor.
       width: 100,
@@ -384,7 +384,7 @@ export function TriageTable({ initialMessages }: Props) {
       ),
     },
     {
-      // HDD-TODO #42 — the only column in this table left with no explicit
+      // HDD-TODO #41 — the only column in this table left with no explicit
       // `width` (see antd-table-hug-vs-fill-columns skill): it replaces the
       // old trailing spacer column as the fill sink now that there's real
       // content to put there. Every other column here keeps its `width: 1`
@@ -418,13 +418,13 @@ export function TriageTable({ initialMessages }: Props) {
           <span style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '8px' }}>
             {/* HDD-TODO — merged in from the removed standalone View SMS
                 column; leftmost control in the Actions group.
-                HDD-TODO #307 — mobile: hidden here, moved to sit beside the
+                HDD-TODO #177 — mobile: hidden here, moved to sit beside the
                 SMS Body text itself (MobileCardList's smsBodyPreview special
                 case, wired via `onViewSms` below) so it isn't duplicated
                 between the body block and this Actions row. Desktop (which
                 has no card / no body-adjacent icon) keeps it unconditionally. */}
             {!isMobile && <ViewSmsButton onClick={() => setSmsModalTarget(msg)} />}
-            {/* HDD-TODO #44 — single ⋮ trigger replacing the old vertical
+            {/* HDD-TODO #43 — single ⋮ trigger replacing the old vertical
                 button stack, mirroring ReviewTable.tsx's Actions column
                 Dropdown pattern. All four actions kept their exact handlers;
                 Delete still routes through modal.confirm (Modal.useModal(),
@@ -434,14 +434,14 @@ export function TriageTable({ initialMessages }: Props) {
             <Dropdown
               trigger={['click']}
               disabled={busy}
-              // HDD-TODO #179 — see ReviewTable's identical Dropdown for why:
+              // HDD-TODO #119 — see ReviewTable's identical Dropdown for why:
               // this rightmost Actions-column ⋮ needs an explicit placement
               // rather than antd's default bottomLeft + post-layout
               // autoAdjustOverflow correction.
               placement="bottomRight"
               menu={{
                 items: [
-                  // HDD-TODO #209 — mobile-only View SMS menu item removed
+                  // HDD-TODO #149 — mobile-only View SMS menu item removed
                   // (coordinator decision): ViewSmsButton now
                   // renders unconditionally as the leftmost Actions control
                   // on both desktop and mobile — see ReviewTable.tsx's
@@ -493,12 +493,12 @@ export function TriageTable({ initialMessages }: Props) {
     onResetToDefaultWidth: resetColumnToDefaultWidth,
     excludeKeys: RESIZE_EXCLUDED_KEYS,
   });
-  // HDD-TODO #326 — `columns` stays the name the <Table> reads; the
+  // HDD-TODO #196 — `columns` stays the name the <Table> reads; the
   // sibling scroll.x / tableLayout / selection-width values travel with
   // it because all four only make sense together (see ColumnResizeResult).
   const desktopColumns = desktopResize.columns;
 
-  // HDD-TODO #203 — mobile-only chip filters; desktop's <Table
+  // HDD-TODO #143 — mobile-only chip filters; desktop's <Table
   // dataSource={rows}> is untouched and keeps antd's own uncontrolled
   // filter state.
   const { chips, filteredRows } = useMobileFilterChips(rows, columns, MOBILE_FILTERS, isMobile);
@@ -574,7 +574,7 @@ export function TriageTable({ initialMessages }: Props) {
             pagination={{ defaultPageSize: TABLE_PAGE_SIZE }}
             onRow={onRowElevation}
             rowClassName={(msg: Message) => (highlightedId === msg.id ? 'ak-row-highlight' : '')}
-            // HDD-TODO #326 — 'max-content' until this table's first
+            // HDD-TODO #196 — 'max-content' until this table's first
             // resize, then the explicit widths' pixel total; see
             // ColumnResizeResult. Still always set, so the table scrolls
             // within itself instead of blowing out the page

@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { createManualTransaction, normalizeManualTx, ManualTxError } from '../../lib/manual-tx.js';
 
-// HDD-TODO #347 — create a manual transaction (no SMS, no classification).
+// HDD-TODO #217 — create a manual transaction (no SMS, no classification).
 // Distinct from /api/manual-message, which hand-enters an SMS and runs the
 // parser. 201 whenever the row was created — including when the requested
 // Firefly post failed (status 'post_failed' + error), since the row is

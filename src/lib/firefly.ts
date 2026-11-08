@@ -1,7 +1,7 @@
 import { splitAmounts, SplitError, type SplitPart } from './splits.js';
 
 export interface FireflyTransactionPayload {
-  // HDD-TODO #330 — required by Firefly whenever transactions.length > 1
+  // HDD-TODO #200 — required by Firefly whenever transactions.length > 1
   // (GroupValidation::validateGroupDescription); set only for a split.
   group_title?: string;
   transactions: FireflyTransaction[];
@@ -20,17 +20,25 @@ export interface FireflyTransaction {
   description: string;
   notes?: string;
   source_name?: string;
+  // #262 — set only when the side's Firefly account id is known (picked by
+  // hand, an alias target, or a name Firefly has as one of yours AND an
+  // expense/revenue). Firefly's TransactionSplitStore/Update documents both
+  // keys as strings; JournalServiceTrait::getAccount and AccountValidator::
+  // findExistingAccount look the id up first and fall back to the name,
+  // which is why the name is still sent beside it.
+  source_id?: string;
   destination_name?: string;
+  destination_id?: string;
   currency_code?: string;
   foreign_amount?: string;
   foreign_currency_code?: string;
   external_id?: string;
-  // HDD-TODO #229 — Firefly auto-creates a category/tag by name if it
+  // HDD-TODO #160 — Firefly auto-creates a category/tag by name if it
   // doesn't already exist (same auto-create precedent as an unmatched
   // source_name/destination_name).
   category_name?: string;
   tags?: string[];
-  // HDD-TODO #330 — split-only. `order` = part index (Firefly's response
+  // HDD-TODO #200 — split-only. `order` = part index (Firefly's response
   // sorts journals by it, see splits.ts readResponseJournals);
   // transaction_journal_id only on a PUT, naming the journal a part updates.
   order?: number;
@@ -53,12 +61,12 @@ export interface MessageForPost {
   // Free-text, posted verbatim to Firefly's notes field — never run through
   // interpolateDescription (not a template).
   customNote?: string | null;
-  // HDD-TODO #229 — plain string, posted as Firefly's category_name.
+  // HDD-TODO #160 — plain string, posted as Firefly's category_name.
   category?: string | null;
-  // HDD-TODO #229 — the real array (already JSON-parsed by the caller from
+  // HDD-TODO #160 — the real array (already JSON-parsed by the caller from
   // messages.tags' raw-text storage — see that column's schema.ts comment).
   tags?: string[] | null;
-  // HDD-TODO #330 — parsed messages.splits. While set, category/tags above
+  // HDD-TODO #200 — parsed messages.splits. While set, category/tags above
   // are ignored: each part carries its own.
   splits?: SplitPart[] | null;
 }
@@ -85,7 +93,7 @@ export interface TypeForPost {
 // reaches this path for messages that already matched a type, so most
 // placeholders normally do resolve.
 //
-// {merchant} is kept as a permanent alias for {to_account} (HDD-TODO #37) — existing stored description_template rows may still
+// {merchant} is kept as a permanent alias for {to_account} (HDD-TODO #36) — existing stored description_template rows may still
 // contain the literal old placeholder name, and rewriting stored
 // templates is out of scope. This is a genuine template-placeholder
 // alias, not a temporary shim; {account} has no equivalent alias since
@@ -101,7 +109,7 @@ const MONTH_ABBR: Record<string, string> = {
   jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
 };
 
-// Levantine Arabic month names → 2-digit month (HDD-TODO #155) — Example Bank
+// Levantine Arabic month names → 2-digit month (HDD-TODO #95) — Example Bank
 // Jordan SMS templates spell dates out this way, e.g. "25-تموز-2031".
 // regex-builder.ts's inferDatePattern keeps its own copy of the name list
 // (it only needs the names for a regex alternation, not the name→number
@@ -158,7 +166,7 @@ export function normalizeExtractedDate(text: string): string | null {
 // 3-letter codes pass through unchanged (uppercased) — most banks already
 // state one and this must not regress that. `overrides` is the
 // user-editable currency_overrides registry (rawText → isoCode), replacing
-// the old hardcoded ARABIC_CURRENCY map (HDD-TODO #154) — callers with DB
+// the old hardcoded ARABIC_CURRENCY map (HDD-TODO #94) — callers with DB
 // access (actions.ts) fetch and pass the real map; the default `{}` is a
 // legitimate "no overrides known" state for a caller with no DB access
 // (e.g. a pure unit test), not a behavior regression. An unrecognized
@@ -192,6 +200,9 @@ export function buildTransactionPayload(
   // Defaults to {} so every existing caller/test omitting it keeps its
   // current ISO-passthrough-only behavior.
   currencyOverrides: Record<string, string> = {},
+  // #262 — Firefly account ids per side; omitted/null keeps the by-name payload
+  // byte-identical to before.
+  accountIds: { source?: number | null; destination?: number | null } = {},
 ): FireflyTransactionPayload {
   // The tagged (or receivedTs-fallback-filled, see classify.ts) extracted
   // date is the real transaction date and must win when present — smsTs is
@@ -254,7 +265,9 @@ export function buildTransactionPayload(
   };
 
   if (sourceAccount) tx.source_name = sourceAccount;
+  if (accountIds.source != null) tx.source_id = String(accountIds.source);
   if (destinationAccount) tx.destination_name = destinationAccount;
+  if (accountIds.destination != null) tx.destination_id = String(accountIds.destination);
   if (type.useExternalId) tx.external_id = String(message.id);
   if (message.customNote && message.customNote.trim()) tx.notes = message.customNote.trim();
   const splits = message.splits ?? null;
@@ -277,7 +290,7 @@ export function buildTransactionPayload(
   }
 
   if (splits) {
-    // HDD-TODO #330 — one journal per part. Everything on `tx` (date, type,
+    // HDD-TODO #200 — one journal per part. Everything on `tx` (date, type,
     // accounts, currency, external_id, description) is shared; only amount,
     // category, tags and notes vary. A part's note wins over the shared
     // customNote already on `tx`. Throws SplitError (a converted
@@ -309,7 +322,7 @@ export function buildTransactionPayload(
   return payload;
 }
 
-// HDD-TODO #331 — PUT-only shaping step (owner decision: Ashkeeper wins).
+// HDD-TODO #201 — PUT-only shaping step (owner decision: Ashkeeper wins).
 // buildTransactionPayload omits empty tags/category/notes, which is right for
 // a POST (a fresh journal has nothing to clear) but means a PUT never clears
 // them: Firefly's JournalUpdateService only touches a field whose key is
@@ -356,7 +369,7 @@ export class FireflyPostError extends Error {
 }
 const mkPostError = (status: number, message: string) => new FireflyPostError(status, message);
 
-// HDD-TODO #359 — Firefly's own error text, appended to every failure message
+// HDD-TODO #229 — Firefly's own error text, appended to every failure message
 // so the UI/row shows why, not just the status. Firefly errors are
 // {"message": "...", "exception": "..."}; a 422 adds
 // {"errors": {"transactions.0.destination_name": ["..."]}} and its generic
@@ -403,7 +416,7 @@ async function fireflyFetch<E extends Error>(
   }
 }
 
-// HDD-TODO #359 — response header the UI reads instead of parsing English:
+// HDD-TODO #229 — response header the UI reads instead of parsing English:
 // X-Firefly-Status: <HTTP status Firefly returned>, or 0 when it could not be
 // reached. Spread into a Response's headers for any error that came from
 // Firefly; {} for everything else.
@@ -444,7 +457,7 @@ export interface FireflyPostResult {
   responseBody: string;
 }
 
-// Shared by postTransaction (create) and updateTransaction (HDD-TODO #157 —
+// Shared by postTransaction (create) and updateTransaction (HDD-TODO #97 —
 // editing an already-posted transaction) — both send the identical
 // FireflyTransactionPayload shape and parse an identical {data:{id}}
 // response, differing only in HTTP method and target URL.
@@ -493,12 +506,12 @@ export async function postTransaction(
   return writeTransaction('POST', `${url}/api/v1/transactions`, token, payload);
 }
 
-// HDD-TODO #157 — pushes an edit to an already-posted transaction. Reuses
+// HDD-TODO #97 — pushes an edit to an already-posted transaction. Reuses
 // buildTransactionPayload()'s output (same shape a fresh POST would send) —
 // Firefly's PUT replaces the transaction's fields wholesale, not a partial
 // patch, so the caller must build a complete payload just like a create.
 // For a split group, journals not named by transaction_journal_id in the
-// payload are deleted — see actions.ts journalIdsForPut (HDD-TODO #330).
+// payload are deleted — see actions.ts journalIdsForPut (HDD-TODO #200).
 export async function updateTransaction(
   url: string,
   token: string,
@@ -508,7 +521,7 @@ export async function updateTransaction(
   return writeTransaction('PUT', `${url}/api/v1/transactions/${transactionId}`, token, payload);
 }
 
-// HDD-TODO #330 — reads a transaction group back from Firefly (raw body,
+// HDD-TODO #200 — reads a transaction group back from Firefly (raw body,
 // same data.attributes.transactions[] shape as a POST/PUT response). Used
 // before every edit-posted PUT so journal ids come from Firefly's actual
 // state, not a possibly-stale local copy.
@@ -525,7 +538,7 @@ export async function getTransactionGroup(
   return responseBody;
 }
 
-// HDD-TODO #157 — deletes an already-posted transaction from Firefly.
+// HDD-TODO #97 — deletes an already-posted transaction from Firefly.
 // Firefly returns 204 No Content on success (no body to parse, unlike
 // create/update). A 404 is treated as success too — a deliberate judgment
 // call, not silently made: if the transaction was already removed directly
@@ -560,29 +573,57 @@ export interface FireflyAccount {
 // asset-only restriction covered the card-mapping use case, but the
 // source/destination fields now need Expense/Revenue/Liabilities too.
 export async function listAccounts(url: string, token: string): Promise<FireflyAccount[]> {
-  const res = await fireflyFetch(`${url}/api/v1/accounts?limit=1000`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    redirect: 'manual',
-  }, mkConnError);
-  const body = await res.text().catch(() => '');
-  if (!res.ok) {
-    throw new FireflyConnectionError(res.status, withFireflyDetail(`Firefly account list failed: ${res.status} ${res.statusText}`, body));
+  const out: FireflyAccount[] = [];
+  // Firefly pages even at limit=1000; follow meta.pagination.total_pages so
+  // an account past the first page is never read as "not in Firefly" (#243).
+  for (let page = 1, totalPages = 1; page <= totalPages; page++) {
+    const res = await fireflyFetch(`${url}/api/v1/accounts?limit=1000&page=${page}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      redirect: 'manual',
+    }, mkConnError);
+    const body = await res.text().catch(() => '');
+    if (!res.ok) {
+      throw new FireflyConnectionError(res.status, withFireflyDetail(`Firefly account list failed: ${res.status} ${res.statusText}`, body));
+    }
+    let data: {
+      data?: Array<{ id: string; attributes: { name: string; type: string; currency_code: string | null } }>;
+      meta?: { pagination?: { total_pages?: number } };
+    };
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new FireflyConnectionError(res.status, 'Firefly account list response was not valid JSON');
+    }
+    totalPages = Number(data.meta?.pagination?.total_pages) || 1;
+    for (const a of data.data ?? []) {
+      out.push({ id: a.id, name: a.attributes.name, type: a.attributes.type, currencyCode: a.attributes.currency_code });
+    }
   }
-  let data: { data?: Array<{ id: string; attributes: { name: string; type: string; currency_code: string | null } }> };
+  return out;
+}
+
+// #259 — creates one account (payload from new-account.ts). Throws
+// FireflyPostError with Firefly's own error text on a non-2xx.
+export async function createAccount(url: string, token: string, payload: Record<string, string>): Promise<FireflyAccount> {
+  const res = await fireflyFetch(`${url}/api/v1/accounts`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload),
+  }, mkPostError);
+  const body = await res.text().catch(() => '');
+  if (!res.ok) throw new FireflyPostError(res.status, withFireflyDetail(`Firefly account create failed (${res.status})`, body), body);
+  let data: { data?: { id?: string; attributes?: { name: string; type: string; currency_code: string | null } } };
   try {
     data = JSON.parse(body);
   } catch {
-    throw new FireflyConnectionError(res.status, 'Firefly account list response was not valid JSON');
+    throw new FireflyPostError(res.status, 'Firefly account create succeeded but response was not valid JSON', body);
   }
-  return (data.data ?? []).map((a) => ({
-    id: a.id,
-    name: a.attributes.name,
-    type: a.attributes.type,
-    currencyCode: a.attributes.currency_code,
-  }));
+  const a = data.data;
+  if (!a?.id || !a.attributes) throw new FireflyPostError(res.status, 'Firefly account create succeeded but returned no account', body);
+  return { id: a.id, name: a.attributes.name, type: a.attributes.type, currencyCode: a.attributes.currency_code };
 }
 
-// HDD-TODO #229 — backs the Category autocomplete in the Edit-extracted-
+// HDD-TODO #160 — backs the Category autocomplete in the Edit-extracted-
 // fields popup. Same JSON:API unwrap shape as listAccounts above.
 export async function listCategories(url: string, token: string): Promise<string[]> {
   const res = await fireflyFetch(`${url}/api/v1/categories?limit=1000`, {
@@ -602,7 +643,7 @@ export async function listCategories(url: string, token: string): Promise<string
   return (data.data ?? []).map((c) => c.attributes.name);
 }
 
-// HDD-TODO #229 — backs the Tags multi-select in the Edit-extracted-fields
+// HDD-TODO #160 — backs the Tags multi-select in the Edit-extracted-fields
 // popup. Firefly's own field for a tag's identity is `tag`, not `name` —
 // see TagModel in Firefly's OpenAPI spec (confirmed directly, not assumed).
 export async function listTags(url: string, token: string): Promise<string[]> {
@@ -630,7 +671,7 @@ export interface FireflyCurrency {
   decimalPlaces: number;
 }
 
-// HDD-TODO #347 — backs the manual-transaction currency dropdown. Enabled
+// HDD-TODO #217 — backs the manual-transaction currency dropdown. Enabled
 // currencies only (a disabled one can't be used in a transaction). Same
 // JSON:API unwrap shape as listAccounts above.
 export async function listCurrencies(url: string, token: string): Promise<FireflyCurrency[]> {

@@ -1,4 +1,4 @@
-// HDD-TODO #193 — route-level tests for the manual-account-override edit
+// HDD-TODO #133 — route-level tests for the manual-account-override edit
 // fields (manualFromAccount/manualFromAccountMappingId/manualToAccount/
 // manualToAccountMappingId) on both edit.ts (pre-post) and edit-posted.ts
 // (post-post): mutual exclusivity, cross-bank rejection, and 404 on a bad
@@ -218,7 +218,7 @@ describe('POST /api/messages/[id]/edit-posted — customNote validation (route-l
   });
 });
 
-// HDD-TODO #229
+// HDD-TODO #160
 describe('POST /api/messages/[id]/edit — category/tags', () => {
   it('accepts a category string and persists it', async () => {
     const { db } = dbModule;
@@ -286,7 +286,7 @@ describe('POST /api/messages/[id]/edit — category/tags', () => {
   });
 });
 
-// HDD-TODO #229 — same validation logic as edit.ts, checked at the route
+// HDD-TODO #160 — same validation logic as edit.ts, checked at the route
 // level (no Firefly push involved — these all 400 before reaching
 // editPostedMessage).
 describe('POST /api/messages/[id]/edit-posted — category/tags validation (route-level, no Firefly push)', () => {

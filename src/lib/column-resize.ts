@@ -1,6 +1,6 @@
 // HDD-TODO #23 — draggable column width handles (Review/History/Triage/
 // Ignored). Pure width-math + persistence helpers, extracted the same way
-// selection.ts was for #241: no antd/DOM/JSX here, so this is unit-testable
+// selection.ts was for #172: no antd/DOM/JSX here, so this is unit-testable
 // without mounting a Table. The component layer (ResizableHeaderCell /
 // withColumnResize in ColumnResize.tsx, useColumnWidths.ts) calls into this
 // file rather than re-deriving any of this math per table.
@@ -48,7 +48,7 @@ export function nextWidthFromKey(currentWidth: number, direction: 'grow' | 'shri
   return clampColumnWidth(currentWidth + delta, minWidth);
 }
 
-/** HDD-TODO #324 — which width a resize gesture should start its math from.
+/** HDD-TODO #194 — which width a resize gesture should start its math from.
  *  A hug column (Amount/Status, `width: 1`) under the table's deliberately-
  *  kept `table-layout: auto` (see ColumnResize.tsx) refuses to *render*
  *  narrower than its content needs, so the rendered `<th>`/`<td>`
@@ -71,11 +71,11 @@ export function columnWidthStorageKey(tableKey: string): string {
   return `ashkeeper-column-widths-${tableKey}`;
 }
 
-/** HDD-TODO #326 — the switchover snapshot: every column's width as
+/** HDD-TODO #196 — the switchover snapshot: every column's width as
  *  measured at the moment the table switched to `table-layout: fixed`.
  *  Deliberately a SECOND key rather than a nested `{ widths, defaults }`
  *  object under the existing one: the existing key's parse path is what
- *  guarantees a pre-#326 partial map (`{"status":72}`) still reads as an
+ *  guarantees a pre-#196 partial map (`{"status":72}`) still reads as an
  *  ordinary width map and therefore as un-switched, and the cheapest way to
  *  keep that guarantee is to not touch that path at all. A nested shape
  *  would also rewrite every user's stored value on first save for no gain,
@@ -138,7 +138,7 @@ export function saveColumnWidthDefaults(tableKey: string, defaults: Record<strin
 }
 
 // ===========================================================================
-// HDD-TODO #326 — the auto -> fixed switchover ("hybrid", owner's choice (c))
+// HDD-TODO #196 — the auto -> fixed switchover ("hybrid", owner's choice (c))
 // ===========================================================================
 // Why any of this exists: all four tables pass `scroll.x`, and rc-table
 // resolves `scroll.x === 'max-content'` to `table-layout: auto` (confirmed
@@ -146,7 +146,7 @@ export function saveColumnWidthDefaults(tableKey: string, defaults: Record<strin
 // with no width scarcity the browser lays every column out at its cells'
 // max-content width, so a column's `width` is a *floor* only and an inline
 // `max-width` is never enforced (`max-width` doesn't even apply to a
-// display: table-cell box). That is why #324's and 9e5a939's overflow/
+// display: table-cell box). That is why #194's and 9e5a939's overflow/
 // min-width work could narrow a column's *preferred* width but never make
 // the stored floor reachable — measured 118.44px rendered against a 72px
 // stored floor. Ruled out by measurement, not theory.
@@ -169,7 +169,7 @@ export function saveColumnWidthDefaults(tableKey: string, defaults: Record<strin
 // the next drag; re-seeding automatically on a font-size change would mean
 // dropping to `auto`, waiting a frame to measure, then switching back, and
 // that's only worth building if it's actually reported as a problem. Row
-// spacing specifically is already handled, via #327's live floor re-clamp.
+// spacing specifically is already handled, via #197's live floor re-clamp.
 
 /** Width-map key for a column antd injects itself rather than taking from
  *  the `columns` array — index 0 is the `rowSelection` checkbox column
@@ -222,12 +222,12 @@ export function seedColumnWidths(
 /** Whether a stored width map covers *every* keyed column — the switchover
  *  flag itself, deliberately derived rather than persisted separately.
  *
- *  This doubles as the migration story for maps saved before #326: those
+ *  This doubles as the migration story for maps saved before #196: those
  *  only ever held columns the user had actually dragged, and the
  *  resize-excluded columns (`actions` in all four tables, `newArrival` in
  *  Review, `spacer`, `smsBodyPreview`) could never get an entry because the
  *  old `isExcluded()` short-circuited before any width was stored. So a
- *  pre-#326 map can never satisfy this predicate, and such a table keeps
+ *  pre-#196 map can never satisfy this predicate, and such a table keeps
  *  rendering `auto` with its stored widths as floors — byte-identical
  *  behaviour to today, with no stored-data rewrite. It also self-heals: if
  *  a column is added to a table later (or a conditional column like
@@ -255,7 +255,7 @@ export function columnWidthsCoverAll(
  *
  *  Returns undefined if every column declares a width — then the table has
  *  no elastic column and the browser distributes any surplus over all of
- *  them proportionally, which is the pre-#326 `auto` outcome anyway. */
+ *  them proportionally, which is the pre-#196 `auto` outcome anyway. */
 export function slackColumnKey(
   columns: ReadonlyArray<{ key?: string; width?: unknown }>,
 ): string | undefined {
@@ -272,7 +272,7 @@ function widthMapsEqual(a: Record<string, number>, b: Record<string, number>): b
   return aKeys.every((key) => a[key] === b[key]);
 }
 
-/** HDD-TODO #326 (owner's revision) — double-click-to-reset on a switched
+/** HDD-TODO #196 (owner's revision) — double-click-to-reset on a switched
  *  table: restore ONE column to its switchover-measured width and leave
  *  every other column's deliberate width alone. #23's meaning of
  *  double-click then holds in both layout modes, instead of meaning
@@ -300,7 +300,7 @@ function widthMapsEqual(a: Record<string, number>, b: Record<string, number>): b
  *
  *  Returns `undefined` when the snapshot has no entry for that column
  *  (defaults map missing or partially cleared — the two localStorage keys
- *  can in principle diverge); the caller falls back to the pre-#326
+ *  can in principle diverge); the caller falls back to the pre-#196
  *  per-column behaviour of dropping the entry. */
 export function widthsAfterResetToDefault(
   widths: Record<string, number>,

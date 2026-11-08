@@ -1,5 +1,5 @@
-import { useState } from 'preact/hooks';
-import { Modal, Drawer, Tag } from 'antd';
+import { useState, useEffect } from 'preact/hooks';
+import { Modal, Drawer, Tag, Spin } from 'antd';
 import { useIsMobile } from './useIsMobile.js';
 import { useSwipeToClose } from './useSwipeToClose.js';
 import { normalizeFireflyUrl } from '../lib/firefly.js';
@@ -10,7 +10,7 @@ import { CHEVRON_STROKE_COLOR } from './select-style.js';
 import { typeColumnLabel } from '../lib/manual-row.js';
 
 // Matches FireflyAccountSelect.tsx's AccountSelectChevron — same thin-stroke
-// chevron treatment (HDD-TODO #38), reused here instead of antd's bold
+// chevron treatment (HDD-TODO #37), reused here instead of antd's bold
 // DownOutlined so the Response section's toggle looks consistent with it.
 export function CollapseChevron({ open }: { open: boolean }) {
   return (
@@ -28,8 +28,8 @@ interface Props {
   open: boolean;
   onClose: () => void;
   responseStatus: number | null;
-  requestPayload: string | null;
-  responseBody: string | null;
+  // #247: list rows omit the bodies; the modal fetches them by id on open.
+  messageId: number | null;
   errorMessage: string | null;
   // Item 11 — fixed metadata rows shown above the generic response grid,
   // mirroring SmsBodyModal's "Matched type" Tag line. Optional so existing
@@ -123,7 +123,7 @@ function flattenForGrid(raw: string | null): [string, string][] {
 function shortLabel(path: string): string {
   const lastSegment = path.split('.').pop() ?? path;
   const withoutIndex = lastSegment.replace(/\[\d+\]$/, '');
-  // HDD-TODO #41 — Firefly's own external_id field is populated (opt-in,
+  // HDD-TODO #40 — Firefly's own external_id field is populated (opt-in,
   // see useExternalId in firefly.ts) with Ashkeeper's own message id, not
   // an id Firefly assigned — "External Id" reads as if it were Firefly's,
   // so it's relabeled here rather than left to the generic word-split
@@ -138,12 +138,12 @@ function shortLabel(path: string): string {
   return words.map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
 }
 
-// HDD-TODO #59 (superseded by #84) — Firefly's own "date" field (both
+// HDD-TODO #58 (superseded by #83) — Firefly's own "date" field (both
 // request and, especially, the response's echoed transactions[0].date) is a
 // full ISO datetime ("2031-07-08T00:00:00+02:00", 26 chars), not a bare
-// date. #59 forced this to always span the full row so a half/third-width
-// card could never clip the trailing time/offset. #84: that's no longer the
-// right tradeoff — TruncatedValue (HDD-TODO #24, added after #59) already
+// date. #58 forced this to always span the full row so a half/third-width
+// card could never clip the trailing time/offset. #83: that's no longer the
+// right tradeoff — TruncatedValue (HDD-TODO #24, added after #58) already
 // makes a genuinely-truncated value tap-to-reveal via a Popover rather than
 // silently hiding it, so the full-row span was solving a problem that no
 // longer exists and was costing the date its own dedicated row for no
@@ -218,13 +218,37 @@ function Well({ children }: { children: string }) {
 }
 
 export function ApiCallModal({
-  open, onClose, responseStatus, requestPayload, responseBody, errorMessage,
+  open, onClose, responseStatus, messageId, errorMessage,
   bankSlug, typeName, fireflyUrl, knownAmounts = [],
 }: Props) {
   const isMobile = useIsMobile();
-  const swipeScopeClass = useSwipeToClose(isMobile && open, onClose); // HDD-TODO #50
+  const swipeScopeClass = useSwipeToClose(isMobile && open, onClose); // HDD-TODO #49
   const [responseOpen, setResponseOpen] = useState(false);
   const obfuscateBalance = useBalanceObfuscation();
+  const [bodies, setBodies] = useState<{ req: string | null; res: string | null }>({ req: null, res: null });
+  const [loading, setLoading] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  // Once per open / per row; cleanup drops a reply that lands after close or
+  // after another row was opened.
+  useEffect(() => {
+    if (!open || messageId === null) return;
+    let stale = false;
+    setBodies({ req: null, res: null });
+    setFetchError(null);
+    setLoading(true);
+    fetch(`/api/messages/${messageId}/api-call`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+        return r.json() as Promise<{ fireflyRequestPayload: string | null; fireflyResponseBody: string | null }>;
+      })
+      .then((d) => { if (!stale) setBodies({ req: d.fireflyRequestPayload, res: d.fireflyResponseBody }); })
+      .catch((e) => { if (!stale) setFetchError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (!stale) setLoading(false); });
+    return () => { stale = true; };
+  }, [open, messageId]);
+  const requestPayload = bodies.req;
+  const responseBody = bodies.res;
 
   // Transaction id parsed from the ORIGINAL (unmasked) responseBody — "data.id"
   // never matches isAmountKey and knownAmounts substrings would only ever
@@ -245,16 +269,16 @@ export function ApiCallModal({
   const displayResponseBody = responseBody && obfuscateBalance
     ? maskJsonAmounts(responseBody, knownAmounts)
     : responseBody;
-  // HDD-TODO #185 — the Well's fallback (no responseBody, e.g. a
+  // HDD-TODO #125 — the Well's fallback (no responseBody, e.g. a
   // post_failed row) rendered errorMessage completely unmasked: it's a
   // plain string, not JSON, so maskJsonAmounts (JSON.parse-or-bail) would
   // silently no-op on it. maskAmountsInText is the free-text masker
   // SmsBodyModal already uses for prose for exactly this reason. Today
   // errorMessage is FireflyPostError's "Firefly POST failed (422)" template
-  // plus, since HDD-TODO #359, Firefly's own message after a colon. That
+  // plus, since HDD-TODO #229, Firefly's own message after a colon. That
   // text is Firefly's validation prose and can quote a submitted figure, so
   // masking is now load-bearing (maskAmountsInText works on any text; pinned
-  // in firefly-auth.test.ts). Before #185 it was the one value in this modal that
+  // in firefly-auth.test.ts). Before #125 it was the one value in this modal that
   // skipped masking entirely, and the Response section is collapsed by default —
   // exactly the path someone diagnosing a failed post hits first.
   const displayErrorMessage = errorMessage && obfuscateBalance
@@ -272,6 +296,8 @@ export function ApiCallModal({
       </Tag>
     </div>
   );
+
+  const loadingBlock = <div style={{ textAlign: 'center', padding: '24px 0' }}><Spin /></div>;
 
   const body = (
     <>
@@ -314,8 +340,14 @@ export function ApiCallModal({
       <div style={{ color: 'var(--color-muted)', fontSize: '0.75rem', margin: '4px 0 6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
         Request body
       </div>
-      <KeyValueGrid entries={flattenForGrid(displayRequestPayload)} />
-      <Well>{prettyPrint(displayRequestPayload)}</Well>
+      {fetchError ? (
+        <p role="alert" dir="auto" style={{ color: 'var(--color-danger)', margin: 0 }}>Could not load the API call: {fetchError}</p>
+      ) : loading ? loadingBlock : (
+        <>
+          <KeyValueGrid entries={flattenForGrid(displayRequestPayload)} />
+          <Well>{prettyPrint(displayRequestPayload)}</Well>
+        </>
+      )}
 
       <div
         onClick={() => setResponseOpen((v) => !v)}
@@ -328,12 +360,12 @@ export function ApiCallModal({
         Response
         <CollapseChevron open={responseOpen} />
       </div>
-      {responseOpen && (
+      {responseOpen && (fetchError ? null : loading ? loadingBlock : (
         <>
           <KeyValueGrid entries={flattenForGrid(displayResponseBody)} transactionUrl={transactionUrl} />
           <Well>{displayResponseBody ? prettyPrint(displayResponseBody) : (displayErrorMessage ?? '—')}</Well>
         </>
-      )}
+      ))}
     </>
   );
 
@@ -367,7 +399,7 @@ export function ApiCallModal({
       footer={null}
       title={title}
       width={640}
-      // HDD-TODO #88 — colorBgElevated (antd-theme.ts) is already
+      // HDD-TODO #87 — colorBgElevated (antd-theme.ts) is already
       // translucent (rgba, 90% alpha) but with no blur behind it, reading
       // as a slightly-off flat dark box against the page's pure #000
       // background + ember canvas rather than an intentional glass panel.

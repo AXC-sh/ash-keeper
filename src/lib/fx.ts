@@ -3,7 +3,7 @@ import { type AppDb } from '../db/index.js';
 import { settings, currencyOverrides } from '../db/schema.js';
 
 // The user-editable currency-overrides registry (rawText → isoCode) —
-// replaces firefly.ts's old hardcoded ARABIC_CURRENCY map (HDD-TODO #154/
+// replaces firefly.ts's old hardcoded ARABIC_CURRENCY map (HDD-TODO #94/
 // currency overrides feature). Exported (not actions.ts-local) since
 // actions.ts's post/preview paths and the Review/History pages all need it,
 // and actions.ts already imports from fx.ts — avoids a circular import

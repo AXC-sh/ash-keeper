@@ -2,8 +2,11 @@ import type { APIRoute } from 'astro';
 import {
   editMessage,
   validateManualAccountOverride,
+  clearStalePickedIds,
+  validateDirectionOverride,
   MessageNotFoundError,
   MessageNotReviewableError,
+  MessagePostInProgressError,
   type EditableFields,
 } from '../../../../lib/actions.js';
 import { parseMessageId } from '../../../../lib/api-params.js';
@@ -17,29 +20,32 @@ const STRING_EDITABLE_KEYS = [
   'extractedToAccount',
   'extractedDate',
   'extractedTime',
-  // HDD-TODO #193 — literal Firefly account name override (mirrors
+  // HDD-TODO #133 — literal Firefly account name override (mirrors
   // messageTypes.fromAccount/toAccount's plain-string shape), same
   // string|null validation as the extracted* fields above.
   'manualFromAccount',
   'manualToAccount',
   'customNote',
-  // HDD-TODO #229 — Firefly category_name, plain string, same shape as
+  // HDD-TODO #160 — Firefly category_name, plain string, same shape as
   // customNote above.
   'category',
-  // HDD-TODO #347 — manual transactions only (see EditableFields).
+  // HDD-TODO #217 — manual transactions only (see EditableFields).
   'description',
 ] as const;
 
-// HDD-TODO #193 — a live card_accounts reference, validated as an
+// HDD-TODO #133 — a live card_accounts reference, validated as an
 // integer|null below (not string|null like STRING_EDITABLE_KEYS).
 const MAPPING_ID_EDITABLE_KEYS = [
   'manualFromAccountMappingId',
   'manualToAccountMappingId',
+  // #262 — Firefly id of a manualFrom/ToAccount picked from the live list.
+  'manualFromAccountId',
+  'manualToAccountId',
 ] as const;
 
 const MANUAL_OVERRIDE_KEYS = [
-  'manualFromAccount', 'manualFromAccountMappingId',
-  'manualToAccount', 'manualToAccountMappingId',
+  'manualFromAccount', 'manualFromAccountMappingId', 'manualFromAccountId',
+  'manualToAccount', 'manualToAccountMappingId', 'manualToAccountId',
 ] as const;
 
 export const POST: APIRoute = async ({ params, request }) => {
@@ -73,7 +79,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     }
   }
 
-  // HDD-TODO #201 — unlike STRING_EDITABLE_KEYS above, a provided (non-null)
+  // HDD-TODO #141 — unlike STRING_EDITABLE_KEYS above, a provided (non-null)
   // computedBaseAmount must actually be numeric — it drives the Firefly
   // post's base-currency amount directly, same validation setBaseAmount's
   // own base-amount.ts route already applies to this same column.
@@ -85,7 +91,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     fields.computedBaseAmount = value as string | null;
   }
 
-  // HDD-TODO #229 — messages.tags is stored as raw JSON text (same
+  // HDD-TODO #160 — messages.tags is stored as raw JSON text (same
   // convention as tokenValues); the wire contract here is the real array,
   // stringified once at this route boundary so editMessage's generic
   // `...fields` spread can write it straight to the text column.
@@ -103,7 +109,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   // future "re-apply over rule-seeded values" mode leaves it alone. Keyed
   // on presence in the body, not on the value differing — an explicit
   // re-save of the same string is still a human decision about that field.
-  // HDD-TODO #330 — split shape checked here; fit against the row's total
+  // HDD-TODO #200 — split shape checked here; fit against the row's total
   // (and the foreign-currency refusal) in editMessage. A pending row has no
   // Firefly journals, so any client-sent journalId is dropped.
   if ('splits' in body) {
@@ -119,12 +125,19 @@ export const POST: APIRoute = async ({ params, request }) => {
   if ('category' in body) fields.categoryAutoTaggedAt = null;
   if ('tags' in body) fields.tagsAutoTaggedAt = null;
 
-  // HDD-TODO #193 — only validate (and pay for the extra select) when a
+  // HDD-TODO #133 — only validate (and pay for the extra select) when a
   // manual-override field is actually part of this edit; the common case
   // (editing extractedAmount/Currency/etc.) never touches these fields.
+  clearStalePickedIds(fields);
   if (MANUAL_OVERRIDE_KEYS.some((key) => key in fields)) {
     const validationError = validateManualAccountOverride(id, fields);
     if (validationError) return new Response(validationError.message, { status: validationError.status });
+  }
+
+  if ('direction' in body) {
+    const validationError = validateDirectionOverride(id, body.direction);
+    if (validationError) return new Response(validationError.message, { status: validationError.status });
+    fields.direction = body.direction as EditableFields['direction'];
   }
 
   try {
@@ -136,7 +149,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   } catch (err) {
     if (err instanceof MessageNotFoundError) return new Response('Message not found', { status: 404 });
     if (err instanceof SplitError) return new Response(err.message, { status: 400 });
-    if (err instanceof MessageNotReviewableError) return new Response(err.message, { status: 409 });
+    if (err instanceof MessageNotReviewableError || err instanceof MessagePostInProgressError) return new Response(err.message, { status: 409 });
     console.error('[edit] unhandled error', err);
     return new Response('Internal server error', { status: 500 });
   }

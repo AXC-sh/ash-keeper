@@ -7,7 +7,7 @@ export const banks = sqliteTable('banks', {
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
 });
 
-// HDD-TODO #347 — reserved banks row (created on first use by
+// HDD-TODO #217 — reserved banks row (created on first use by
 // createManualTransaction, src/lib/manual-tx.ts) that owns
 // every manual transaction, because messages.bank_slug is NOT NULL + FK. The
 // '_' fails POST /api/banks' slug regex, so no user bank can collide.
@@ -16,6 +16,10 @@ export const banks = sqliteTable('banks', {
 // Upgrade path: a nullable messages.bank_slug, which needs a table rebuild.
 export const MANUAL_BANK_SLUG = '_manual';
 
+// message_types.direction values. Plain text column, no CHECK, so adding one
+// needs no migration.
+export const TYPE_DIRECTIONS = ['withdrawal', 'deposit', 'transfer', 'dynamic'] as const;
+
 export const messageTypes = sqliteTable('message_types', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   bankSlug: text('bank_slug').notNull().references(() => banks.slug),
@@ -23,12 +27,12 @@ export const messageTypes = sqliteTable('message_types', {
   pattern: text('pattern').notNull(),
   fieldMap: text('field_map', { mode: 'json' }).notNull(),
   // Renamed from source_account/destination_account (migration 0014,
-  // HDD-TODO #37) — same static-account-name fallback
+  // HDD-TODO #36) — same static-account-name fallback
   // semantics as before, just named to match the from_account/to_account
   // field vocabulary below instead of the old source/destination pair.
   fromAccount: text('from_account'),
   toAccount: text('to_account'),
-  // HDD-TODO #177 — a live reference to a card_accounts row instead of a
+  // HDD-TODO #117 — a live reference to a card_accounts row instead of a
   // frozen string, so a type's static From/To Account follows the
   // mapping's target if it's edited later. Mutually exclusive with
   // fromAccount/toAccount respectively (app-enforced in the POST/PUT
@@ -36,9 +40,16 @@ export const messageTypes = sqliteTable('message_types', {
   // enforcing enum-adjacent invariants in code, not schema).
   fromAccountMappingId: integer('from_account_mapping_id').references(() => cardAccounts.id),
   toAccountMappingId: integer('to_account_mapping_id').references(() => cardAccounts.id),
+  // #262 — Firefly account id of fromAccount/toAccount when picked from the
+  // live list (null for a typed name, a mapping, or a row saved before).
+  // Set only with its name; posts as source_id/destination_id.
+  fromAccountId: integer('from_account_id'),
+  toAccountId: integer('to_account_id'),
   descriptionTemplate: text('description_template'),
   cardResolvesSide: text('card_resolves_side', { enum: ['source', 'destination', 'none'] }).notNull().default('none'),
-  direction: text('direction', { enum: ['withdrawal', 'deposit', 'transfer'] }).notNull(),
+  // HDD-TODO #243 — 'dynamic': the Firefly type is decided per row from the
+  // resolved From/To accounts' Firefly types (src/lib/dynamic-direction.ts).
+  direction: text('direction', { enum: TYPE_DIRECTIONS }).notNull(),
   autoApprove: integer('auto_approve', { mode: 'boolean' }).notNull().default(false),
   // A matching message is routed straight to 'ignored' (same outcome shape
   // as ignoreRules — no typeId attached, no extraction run) instead of
@@ -50,7 +61,7 @@ export const messageTypes = sqliteTable('message_types', {
   // implicitly always local currency) — an actual extracted currency
   // still wins if the pattern happens to also tag one.
   staticCurrency: text('static_currency'),
-  // HDD-TODO #335 — fallback amount (decimal string) when the pattern captures none.
+  // HDD-TODO #205 — fallback amount (decimal string) when the pattern captures none.
   staticAmount: text('static_amount'),
   // Item 9.11 — per-type opt-in to send Firefly's own external_id field
   // (set to the Ashkeeper message id) on POST. Purely informational on
@@ -89,7 +100,7 @@ export const cardAccounts = sqliteTable('card_accounts', {
   bankSlug: text('bank_slug').notNull().references(() => banks.slug),
   kind: text('kind', { enum: ['card', 'account'] }).notNull().default('card'),
   identifier: text('identifier').notNull(),
-  // HDD-TODO #177 — widened NOT NULL -> nullable: a row can now either
+  // HDD-TODO #117 — widened NOT NULL -> nullable: a row can now either
   // point directly at a Firefly account name (accountName set) or chain
   // to another card_accounts row (targetMappingId set) — mutually
   // exclusive, app-enforced (see POST /api/card-accounts).
@@ -103,10 +114,14 @@ export const cardAccounts = sqliteTable('card_accounts', {
   // own const binding directly (drizzle-orm/sqlite-core requirement for
   // self-referential FKs).
   targetMappingId: integer('target_mapping_id').references((): AnySQLiteColumn => cardAccounts.id),
+  // #262 — Firefly account id of accountName when picked from the live list
+  // (null for a typed name, a chain row, or a row saved before). A chain
+  // posts by its final row's id.
+  accountId: integer('account_id'),
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
 });
 
-// HDD-TODO #214 — global, unscoped (no bankSlug/kind) post-hoc redirect on
+// HDD-TODO #154 — global, unscoped (no bankSlug/kind) post-hoc redirect on
 // an already-resolved Firefly account name, distinct from cardAccounts above
 // (which matches raw SMS text pre-resolution, per-bank). Applied as a final
 // safety-net step inside resolveMessageAccounts (resolve-accounts.ts), after
@@ -120,8 +135,30 @@ export const accountOverrides = sqliteTable('account_overrides', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   originalAccountName: text('original_account_name').notNull(),
   overrideAccountName: text('override_account_name').notNull(),
+  // #262 — Firefly account id of the alias target when it was picked from the
+  // live list (null for a typed name or a pre-#262 row): posts by id, so a
+  // same-named account of another kind can't be hit.
+  overrideAccountId: integer('override_account_id'),
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
 });
+
+// HDD-TODO #256 — "always approve this payee". Anchored on an alias
+// (account_overrides row): a pending_review message whose resolved From or To
+// was redirected by that alias is auto-approved at ingest/triage when the
+// rule is enabled, the currency is the base currency and the amount is within
+// max_amount. One rule per alias (unique). max_amount is a plain decimal
+// string in the base currency, null = no cap. Deleting the alias is blocked
+// (409) while a rule uses it — see api/account-overrides.ts.
+export const autoApproveRules = sqliteTable('auto_approve_rules', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  accountOverrideId: integer('account_override_id').notNull().references(() => accountOverrides.id),
+  maxAmount: text('max_amount'),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+}, (t) => [
+  uniqueIndex('auto_approve_rules_override_unq').on(t.accountOverrideId),
+]);
 
 // Auto-tag rules — the auto-tag rule registry, placed next to accountOverrides
 // above because the two are the same kind of thing: a small, global,
@@ -236,7 +273,7 @@ export const messages = sqliteTable('messages', {
   receivedAt: integer('received_at', { mode: 'number' }).notNull(),
   smsBody: text('sms_body').notNull(),
   // 'manual' = a hand-typed SMS that still runs the parser (ManualMessageDialog).
-  // 'manual_tx' = HDD-TODO #347, a hand-entered transaction with no SMS at all:
+  // 'manual_tx' = HDD-TODO #217, a hand-entered transaction with no SMS at all:
   // never classified, typeId null, smsBody '', bankSlug MANUAL_BANK_SLUG
   // (src/lib/manual-tx.ts), and the fields below carry what a type would.
   source: text('source', { enum: ['webhook', 'bulk_import', 'manual', 'manual_tx'] }).notNull(),
@@ -258,7 +295,7 @@ export const messages = sqliteTable('messages', {
       'auto_approved',
       'post_failed',
       'duplicate',
-      // HDD-TODO #157 — an already-Approved (posted) row whose local edit
+      // HDD-TODO #97 — an already-Approved (posted) row whose local edit
       // saved but whose Firefly-side PUT failed partway. Distinct from
       // 'post_failed' (the *original* post never succeeded at all) — this
       // row already has a real fireflyTransactionId and a live Firefly
@@ -276,7 +313,7 @@ export const messages = sqliteTable('messages', {
   extractedAmount: text('extracted_amount'),
   extractedCurrency: text('extracted_currency'),
   // Renamed from extracted_account (migration 0014, HDD-TODO
-  // #37) — a tagged `from_account` span always resolves the source side
+  // #36) — a tagged `from_account` span always resolves the source side
   // (against cardAccounts rows where kind='account'); the old
   // accountResolvesSide dropdown that used to make this ambiguous is gone.
   extractedFromAccount: text('extracted_from_account'),
@@ -285,7 +322,7 @@ export const messages = sqliteTable('messages', {
   extractedTime: text('extracted_time'),
   extractedAvailableBalance: text('extracted_available_balance'),
   // Renamed from extracted_merchant (migration 0014, HDD-TODO
-  // #37) — unifies the old real-merchant-name concept with the old tagged
+  // #36) — unifies the old real-merchant-name concept with the old tagged
   // `account`-as-destination concept into one destination-side field.
   // Looked up against cardAccounts (both kind='card' and kind='account')
   // first; falls back to the literal captured text unchanged when no
@@ -294,7 +331,7 @@ export const messages = sqliteTable('messages', {
   // one). Item 9.1/9.8's original destination_name-fallback role is
   // unchanged, just renamed.
   extractedToAccount: text('extracted_to_account'),
-  // HDD-TODO #193 — per-message highest-precedence account override, set via
+  // HDD-TODO #133 — per-message highest-precedence account override, set via
   // the Edit-extracted-fields popup's account picker
   // (ReviewTable.tsx/HistoryTable.tsx). Distinct from
   // extractedFromAccount/extractedToAccount above, which are raw lookup keys
@@ -307,13 +344,20 @@ export const messages = sqliteTable('messages', {
   // Firefly account name directly (mirrors messageTypes.fromAccount/
   // toAccount); manualFromAccountMappingId/manualToAccountMappingId hold a
   // live reference to a card_accounts row instead (mirrors
-  // messageTypes.fromAccountMappingId/toAccountMappingId, HDD-TODO #177).
+  // messageTypes.fromAccountMappingId/toAccountMappingId, HDD-TODO #117).
   // Mutually exclusive within each pair, app-enforced (no DB CHECK — same
   // convention as messageTypes' own pairing) — see edit.ts/edit-posted.ts.
   manualFromAccount: text('manual_from_account'),
   manualFromAccountMappingId: integer('manual_from_account_mapping_id').references(() => cardAccounts.id),
   manualToAccount: text('manual_to_account'),
   manualToAccountMappingId: integer('manual_to_account_mapping_id').references(() => cardAccounts.id),
+  // #262 — Firefly account id of a manualFromAccount/manualToAccount picked
+  // from the live list in the Edit popup (null for a typed name, a mapping, or
+  // a pre-#262 row). Set only with its name; the payload then sends
+  // source_id/destination_id, so a same-named account of another kind
+  // (expense "X" vs liability "X") can't be hit.
+  manualFromAccountId: integer('manual_from_account_id'),
+  manualToAccountId: integer('manual_to_account_id'),
   // Dynamic-token Phase B — JSON string `{"<dynamic token name>":"<captured
   // value>",...}` for every `token:<name>`-tagged span the matched type's
   // pattern captured (see classify.ts's projectTokens). Null when the type
@@ -338,7 +382,7 @@ export const messages = sqliteTable('messages', {
   // Firefly `category_name` on the transaction split — plain string, Firefly
   // auto-creates the category if the name doesn't already exist there
   // (same auto-create precedent as an unmatched source_name/destination_name
-  // — see FireflyAccountSelect.tsx's #82 comment). Settable pre- and
+  // — see FireflyAccountSelect.tsx's #81 comment). Settable pre- and
   // post-post, same as customNote above.
   category: text('category'),
   // Firefly `tags` on the transaction split — a JSON-encoded string array,
@@ -347,14 +391,15 @@ export const messages = sqliteTable('messages', {
   // buildFireflyPayloadForMessage when constructing the real Firefly
   // payload). Firefly auto-creates any tag name that doesn't already exist.
   tags: text('tags'),
-  // HDD-TODO #330 — Firefly split transaction: raw JSON SplitPart[] (length
+  // HDD-TODO #200 — Firefly split transaction: raw JSON SplitPart[] (length
   // >= 2, see src/lib/splits.ts), same raw-text convention as `tags`. null =
   // not split. While set, the top-level category/tags above are ignored by
   // the payload builder — each part carries its own.
   splits: text('splits'),
-  // HDD-TODO #347 — set only on source='manual_tx' rows, which have no type
-  // to supply a Firefly direction or description template. null everywhere
-  // else; the payload builder reads the type's values for those rows.
+  // HDD-TODO #217 — set on source='manual_tx' rows, which have no type
+  // to supply a Firefly direction or description template. HDD-TODO #243 —
+  // also the per-row override on a row whose type is 'dynamic' (null = auto).
+  // Ignored for any other row; the payload builder reads the type's value.
   direction: text('direction', { enum: ['withdrawal', 'deposit', 'transfer'] }),
   description: text('description'),
   // Auto-tag rules — provenance for the two columns above. Non-null means "this
@@ -372,10 +417,21 @@ export const messages = sqliteTable('messages', {
   // rule that produced it. No FK for the same reason.
   categoryAutoTaggedAt: integer('category_auto_tagged_at', { mode: 'number' }),
   tagsAutoTaggedAt: integer('tags_auto_tagged_at', { mode: 'number' }),
+  // HDD-TODO #256 — the auto_approve_rules row that auto-approved this message.
+  // Set only by applyAutoApproveRule (pending_review → auto_approved); never
+  // for template auto-approve or human approval. Kept through the rule's own
+  // post (auto_approved) or failed post (post_failed), through a History edit
+  // (editPostedMessage → approved / edit_failed: the only way those statuses
+  // carry it, shown as "Auto-approved ✏️") and through History Delete
+  // (deleted). Cleared by: a human Approve or Settings retry of a failed post,
+  // any return to pending_review (Send back, rematch, rejected-row edit,
+  // undecidable direction), and deleting the rule (its unposted post_failed
+  // rows also go to pending_review then).
+  autoApproveRuleId: integer('auto_approve_rule_id').references(() => autoApproveRules.id),
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
 });
 
-// HDD-TODO #347 — saved starting points for a manual transaction (cash with
+// HDD-TODO #217 — saved starting points for a manual transaction (cash with
 // no SMS). Pure form presets: nothing references this table, and a message
 // created from a template keeps no link back to it. No date/time column by
 // design — the form always opens at "now". currency null = use the asset
@@ -435,7 +491,7 @@ export const settings = sqliteTable('settings', {
   // assumption). Item 16: user-configurable so a foreign-currency check
   // isn't hardcoded to one deployment's home currency.
   preferredCurrency: text('preferred_currency').notNull().default('JOD'),
-  // HDD-TODO #89 — user-added hostnames merged into TUNNEL_HOSTNAMES/
+  // HDD-TODO #88 — user-added hostnames merged into TUNNEL_HOSTNAMES/
   // CSRF_ALLOWED_HOSTNAMES (src/lib/allowed-hosts.ts) at process start only;
   // a value saved here has no effect until the process is restarted (see
   // that file's own comment and the /api/system/restart endpoint). JSON-

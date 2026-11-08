@@ -1,4 +1,4 @@
-// HDD-TODO #359 — Firefly 401 handling shared by every toast call site.
+// HDD-TODO #229 — Firefly 401 handling shared by every toast call site.
 // Server side sets `X-Firefly-Status` (Firefly's HTTP status, 0 = unreachable,
 // absent = not Firefly's failure); never parse the English error text.
 // Cross-island signal to SettingsButton, same window-CustomEvent idiom as

@@ -8,7 +8,7 @@ import { ManualMessageDialog } from './ManualMessageDialog.jsx';
 import { ManualTransactionDialog } from './ManualTransactionDialog.jsx';
 import type { ManualTxTemplate } from '../lib/manual-row.js';
 
-// HDD-TODO #347 — Review/History's "Add Message" as a split button. The main
+// HDD-TODO #217 — Review/History's "Add Message" as a split button. The main
 // part keeps opening ManualMessageDialog (SMS through the parser); the
 // chevron lists saved manual-transaction templates plus "Raw transaction".
 // Desktop: antd Dropdown menu. Mobile: a bottom Drawer with the same items.

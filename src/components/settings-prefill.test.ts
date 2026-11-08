@@ -3,7 +3,7 @@ import { initialPaneForPrefill, focusTargetForPrefill, type SettingsPrefill } fr
 import type { AccountOverrideEventDetail } from '../lib/account-override-event.js';
 import type { AutoTagRuleEventDetail } from '../lib/auto-tag-event.js';
 
-// HDD-TODO #224 — pins Settings' open-and-prefill routing.
+// HDD-TODO #155 — pins Settings' open-and-prefill routing.
 //
 // The bug this regresses shipped and was found by code review, not by use:
 // SettingsButton carried one nullable state per prefill source and is never
@@ -31,6 +31,14 @@ const autoTagDetail: AutoTagRuleEventDetail = {
 };
 const override: SettingsPrefill = { kind: 'account-override', detail: overrideDetail };
 const autoTag: SettingsPrefill = { kind: 'auto-tag', detail: autoTagDetail };
+
+describe('auto-approve prefill', () => {
+  const aa: SettingsPrefill = { kind: 'auto-approve', detail: { accountOverrideId: 4, original: 'a', alias: 'b', maxAmount: '1.000', token: 3 } };
+  it('routes to its pane and focuses the Add button', () => {
+    expect(initialPaneForPrefill(aa)).toBe('auto-approve');
+    expect(focusTargetForPrefill(aa)).toEqual({ id: 'ak-auto-approve-focus-target', action: 'focus' });
+  });
+});
 
 describe('initialPaneForPrefill', () => {
   it('opens on Appearance for a plain gear / Ctrl+, open', () => {
@@ -77,7 +85,7 @@ describe('focusTargetForPrefill', () => {
     // panel, which an account override still needs (the user has to choose
     // a target). A ⚡ prefill is already complete, so its target is the add
     // row's commit button — and a synthetic .click() on an antd
-    // AutoComplete/Select inside a Modal's open transition is #237 rounds
+    // AutoComplete/Select inside a Modal's open transition is #168 rounds
     // 3-5. If a refactor ever unifies these, this test fails.
     expect(focusTargetForPrefill(override)).toEqual({
       id: 'ak-account-override-focus-target', action: 'click',
@@ -94,7 +102,7 @@ describe('focusTargetForPrefill', () => {
   });
 });
 
-describe('firefly-token prefill (HDD-TODO #359)', () => {
+describe('firefly-token prefill (HDD-TODO #229)', () => {
   const tok: SettingsPrefill = { kind: 'firefly-token', detail: { token: 3 } };
   it('lands on the Firefly pane and focuses the token input', () => {
     expect(initialPaneForPrefill(tok)).toBe('firefly');

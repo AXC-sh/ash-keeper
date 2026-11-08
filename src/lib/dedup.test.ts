@@ -1,7 +1,7 @@
 // Code-review finding #4 — shared dedup predicate, extracted
 // so pipeline.ts, bulk-import.ts, and import/commit.ts stop each carrying
 // their own copy of the same "does a non-staged message with this dedupKey
-// already exist" check (HDD-TODO #164/#165).
+// already exist" check (HDD-TODO #104/#105).
 import { describe, it, expect, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';

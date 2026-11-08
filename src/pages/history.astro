@@ -5,18 +5,21 @@ import { ReviewEmptyBanner } from '../components/ReviewEmptyBanner.jsx';
 import TableSkeleton from '../components/TableSkeleton.astro';
 import { db } from '../db/index.js';
 import { messages, messageTypes, cardAccounts, settings, accountOverrides } from '../db/schema.js';
-import { eq, inArray, desc, getTableColumns } from 'drizzle-orm';
+import { eq, inArray, desc } from 'drizzle-orm';
+import { messageListColumns } from '../lib/message-list-columns.js';
 import { attachResolvedFrom, attachResolvedTo } from '../lib/resolve-accounts.js';
+import { attachDecidedDirection } from '../lib/dynamic-direction.js';
+import { attachAutoApproveTrail } from '../lib/auto-approve.js';
 import { loadCurrencyOverrides } from '../lib/fx.js';
 
-// HDD-TODO #157 — edit_failed/deleted are real reachable states for a row
+// HDD-TODO #97 — edit_failed/deleted are real reachable states for a row
 // that started 'approved' (editPostedMessage/deletePostedMessage), not
 // error conditions to hide from History. Kept in sync with HistoryTable.tsx's
 // own HISTORY_STATUSES and the Status column's filters list.
 const HISTORY_STATUSES = ['approved', 'auto_approved', 'edit_failed', 'deleted'] as const;
 
 const rawHistory = db.select({
-  ...getTableColumns(messages),
+  ...messageListColumns,
   typeName: messageTypes.name,
   typeFromAccount: messageTypes.fromAccount,
   typeToAccount: messageTypes.toAccount,
@@ -24,6 +27,8 @@ const rawHistory = db.select({
   typeDirection: messageTypes.direction,
   typeFromAccountMappingId: messageTypes.fromAccountMappingId,
   typeToAccountMappingId: messageTypes.toAccountMappingId,
+  typeFromAccountId: messageTypes.fromAccountId,
+  typeToAccountId: messageTypes.toAccountId,
 })
   .from(messages)
   .leftJoin(messageTypes, eq(messages.typeId, messageTypes.id))
@@ -32,13 +37,13 @@ const rawHistory = db.select({
   .all();
 const allMappings = db.select().from(cardAccounts).all();
 const allOverrides = db.select().from(accountOverrides).all();
-const history = attachResolvedTo(attachResolvedFrom(rawHistory, allMappings, allOverrides), allMappings, allOverrides);
+const history = attachAutoApproveTrail(await attachDecidedDirection(attachResolvedTo(attachResolvedFrom(rawHistory, allMappings, allOverrides), allMappings, allOverrides), db), db);
 
 const pendingReviewCount = db.select({ id: messages.id }).from(messages)
   .where(eq(messages.status, 'pending_review'))
   .all().length;
 
-const settingsRow = db.select({ fireflyUrl: settings.fireflyUrl }).from(settings).where(eq(settings.id, 1)).get();
+const settingsRow = db.select({ fireflyUrl: settings.fireflyUrl, preferredCurrency: settings.preferredCurrency }).from(settings).where(eq(settings.id, 1)).get();
 const fireflyUrl = settingsRow?.fireflyUrl ?? '';
 // Mirrors review.astro — needed so the Amount cell can display the
 // resolved ISO currency code instead of the raw extracted string.
@@ -48,5 +53,5 @@ const currencyOverrides = loadCurrencyOverrides(db);
 <AppLayout title="History" activeTab="history">
   <ReviewEmptyBanner initialPendingReviewCount={pendingReviewCount} sticky client:load />
   <TableSkeleton heading="History" count={history.length} chips={6} />
-  <HistoryTable initialMessages={history} fireflyUrl={fireflyUrl} currencyOverrides={currencyOverrides} client:only="preact" />
+  <HistoryTable initialMessages={history} fireflyUrl={fireflyUrl} currencyOverrides={currencyOverrides} preferredCurrency={settingsRow?.preferredCurrency} client:only="preact" />
 </AppLayout>

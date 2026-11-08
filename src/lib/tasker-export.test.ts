@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTaskerProject } from './tasker-export.js';
+import { buildTaskerProject, RETRY_CLEAN_QUEUE_JS } from './tasker-export.js';
 
 const baseOptions = {
   banks: [
@@ -50,10 +50,35 @@ describe('buildTaskerProject', () => {
     expect(new Set(idValues).size).toBe(idValues.length);
   });
 
-  it('hardcodes the bank slug literally in the JSON payload, matching §8.1', () => {
+  it('#253 — builds the payload with JSON.stringify and the bank slug, never a hand-built JSON string', () => {
     const xml = buildTaskerProject(baseOptions);
-    expect(xml).toContain('{"bank":"example-bank","ts":"%TXDATETIME","sms":"%smsbody"}');
-    expect(xml).toContain('{"bank":"other-bank","ts":"%TXDATETIME","sms":"%smsbody"}');
+    for (const slug of ['example-bank', 'other-bank']) {
+      expect(xml).toContain(`setGlobal("PAYLOAD", JSON.stringify({bank: &quot;${slug}&quot;`.replace(/&quot;/g, '"'));
+    }
+    expect(xml).toContain('JSON.stringify({bank: "example-bank", ts: global("TXDATETIME"), sms: smsbody})');
+    expect(xml).not.toContain('"sms":"%smsbody"');
+    expect(xml).not.toContain('%smsbody"}');
+  });
+
+  it('#253 — entry point posts exactly %PAYLOAD and queues "%PAYLOAD," on failure', () => {
+    const xml = buildTaskerProject(baseOptions);
+    const entry = xml.match(/<nme>Ashkeeper - example-bank Entry Point<\/nme>[\s\S]*?<\/Task>/)![0];
+    expect(entry).toContain('<Str sr="arg5" ve="3">%PAYLOAD</Str>');
+    expect(entry).toMatch(/<code>410<\/code>[\s\S]*?<Str sr="arg1" ve="3">%PAYLOAD,<\/Str>\s*<Int sr="arg2" val="1"\/>\s*<Int sr="arg3" val="1"\/>/);
+    // JS payload is built before the POST
+    expect(entry.indexOf('JSON.stringify')).toBeLessThan(entry.indexOf('<code>339</code>'));
+  });
+
+  it('#253 — the generated XML is well-formed (balanced tags)', () => {
+    const xml = buildTaskerProject(baseOptions);
+    const stack: string[] = [];
+    for (const m of xml.matchAll(/<(\/?)([A-Za-z][\w.-]*)[^>]*?(\/?)>/g)) {
+      if (m[3]) continue;
+      if (m[1]) expect(stack.pop()).toBe(m[2]);
+      else stack.push(m[2]);
+    }
+    expect(stack).toEqual([]);
+    expect(xml).not.toMatch(/<(?:Str|lhs|rhs)[^>]*>[^<]*[&](?!amp;|lt;|gt;)/);
   });
 
   it('embeds the CF Access client id and secret in HTTP headers (§8.4)', () => {
@@ -94,20 +119,56 @@ describe('buildTaskerProject', () => {
     expect(xml).toContain('<Str sr="arg1" ve="3">aa:bb:cc:dd:ee:ff</Str>');
   });
 
-  it('replays queued entries verbatim in the retry task rather than re-parsing them', () => {
+  it('#253 — retry cleans the queue tolerantly, truncates, and replays %current_entry', () => {
     const xml = buildTaskerProject(baseOptions);
-    expect(xml).toContain('<Str sr="arg5" ve="3">%current_entry</Str>');
+    const retry = xml.match(/<nme>Ashkeeper - Retry<\/nme>[\s\S]*?<\/Task>/)![0];
+    expect(retry).toContain('<Str sr="arg5" ve="3">%current_entry</Str>');
+    expect(retry).toContain('<Str sr="arg1" ve="3">%current_entry,</Str>');
+    expect(retry).toContain('<Str sr="arg0" ve="3">%failedq*</Str>');
+    expect(retry).toContain('setGlobal("CLEANQ"');
+    expect(retry).toContain('<Str sr="arg1" ve="3">%CLEANQ</Str>');
+    expect(retry).toContain('<code>590</code>');
+    expect(retry).toContain('<code>369</code>');
+    expect(retry).toMatch(/<code>369<\/code>\s*<Str sr="arg0" ve="3">%failedq<\/Str>\s*<Int sr="arg1" val="13"\/>/);
+    expect(retry).not.toContain('%smsbody');
   });
 
-  it('mirrors the reference retry loop exactly — idx starts at 1, plain subscript, op-6 loop-continue', () => {
+  it('mirrors the reference retry loop — idx starts at 1, plain subscript, loop while idx < failedq(#)+1', () => {
     const xml = buildTaskerProject(baseOptions);
-    // Deliberately not "fixed" to %idx+1 arithmetic in the subscript, since
-    // that depends on an unverified Tasker feature. This exact shape (idx=1,
-    // %failedq(%idx), op 6 "<") is proven working on the reference device —
-    // whether it visits every queued entry each run is flagged to the user,
-    // not silently changed. See the top-of-file comment in tasker-export.ts.
     expect(xml).toContain('<Str sr="arg1" ve="3">%failedq(%idx)</Str>');
-    expect(xml).toMatch(/<lhs>%idx<\/lhs>\s*<op>6<\/op>\s*<rhs>%failedq\(#\)<\/rhs>/);
+    expect(xml).toMatch(/<lhs>%idx<\/lhs>\s*<op>6<\/op>\s*<rhs>%failedq\(#\)\+1<\/rhs>/);
+  });
+
+  describe('#253 — generated retry JavaScriptlet, run under node', () => {
+    // Extract from the generated XML (not the exported constant) so a drift is caught.
+    const xml = buildTaskerProject(baseOptions);
+    const raw = xml.match(/<Str sr="arg0" ve="3">(var out = \[\];[\s\S]*?)<\/Str>/)![1];
+    const js = raw.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const run = (failedq: string) => {
+      const g: Record<string, unknown> = {};
+      new Function('failedq', 'setGlobal', js)(failedq, (k: string, v: unknown) => { g[k] = v; });
+      return g as { CLEANQ: string; QCOUNT: number };
+    };
+    const good = '{"bank":"b","ts":"t","sms":"hi"}';
+
+    it('is the exported constant', () => expect(js).toBe(RETRY_CLEAN_QUEUE_JS));
+
+    it('keeps valid JSON lines, strips trailing comma, skips blank lines, trims NBSP', () => {
+      const r = run(`${good},\n\n\u00A0${good},\u00A0\n   \n`);
+      expect(r.QCOUNT).toBe(2);
+      expect(r.CLEANQ.split('\n')).toEqual([good, good]);
+    });
+
+    it('re-escapes legacy lines with unescaped quotes', () => {
+      const r = run('{"bank":"b","ts":"t","sms":"he said "hi" ok"},');
+      expect(r.QCOUNT).toBe(1);
+      expect(JSON.parse(r.CLEANQ)).toEqual({ bank: 'b', ts: 't', sms: 'he said "hi" ok' });
+    });
+
+    it('drops unparseable lines and yields QCOUNT 0 for an empty queue', () => {
+      expect(run('garbage\n\n').QCOUNT).toBe(0);
+      expect(run('').QCOUNT).toBe(0);
+    });
   });
 
   it('targets the Goto action at LOOP_START using a 1-based position (reference: sr="act16" -> arg1=17)', () => {
@@ -136,13 +197,13 @@ describe('buildTaskerProject', () => {
 
   it('defaults the queue file path when none is supplied', () => {
     const xml = buildTaskerProject(baseOptions);
-    expect(xml).toContain('Tasker/ashkeeper/ashkeeper_failed.txt');
+    expect(xml).toContain('Tasker/ashkeeper/ashkeeper_failed.json');
   });
 
   it('honors a custom queue file path when supplied', () => {
-    const xml = buildTaskerProject({ ...baseOptions, queueFilePath: 'Tasker/custom/queue.txt' });
-    expect(xml).toContain('Tasker/custom/queue.txt');
-    expect(xml).not.toContain('ashkeeper_failed.txt');
+    const xml = buildTaskerProject({ ...baseOptions, queueFilePath: 'Tasker/custom/queue.json' });
+    expect(xml).toContain('Tasker/custom/queue.json');
+    expect(xml).not.toContain('ashkeeper_failed.json');
   });
 
   it('defaults the project name to "Ashkeeper" when none is supplied', () => {

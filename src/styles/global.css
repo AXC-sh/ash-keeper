@@ -1,13 +1,13 @@
 @import "tailwindcss";
 @import "./fonts.css";
 
-/* HDD-TODO #57 / #79 / #340 — page-to-page transitions (native cross-document
+/* HDD-TODO #56 / #78 / #210 — page-to-page transitions (native cross-document
    View Transitions, no Astro ClientRouter). The header is captured as its own
    group `ak-nav` and the page content (<main>) as `ak-content`; the root
    group (canvas + body background) swaps instantly. Only the content group
    animates, so the navbar stays perfectly still.
 
-   Why the UA default crossfade is never used (#79 "navigation flashes
+   Why the UA default crossfade is never used (#78 "navigation flashes
    white"): it blends old and new with `mix-blend-mode: plus-lighter`, which
    ADDS RGB values while both overlap, and on light-on-black text that sums
    past white (measured: ~250/255 mean brightness for ~200 ms). Overriding the
@@ -99,11 +99,11 @@ main { view-transition-name: ak-content; }
   --color-border: #3a332c;
   --color-text: #e8dfd0;
   --color-muted: #8a8177;
-  /* HDD-TODO #333 — form-field labels: a step brighter than --color-muted
+  /* HDD-TODO #203 — form-field labels: a step brighter than --color-muted
      (4.6:1 on the dialog) but below --color-text so values stay dominant.
      A 50/50 mix of the two existing tokens, not a new hue. */
   --color-label: color-mix(in srgb, var(--color-text) 50%, var(--color-muted));
-  /* HDD-TODO #333 — placeholder text: 72% --color-muted over the field surface
+  /* HDD-TODO #203 — placeholder text: 72% --color-muted over the field surface
      (#0a0908) = #665f58, 3.17:1 on the field (was antd's cold grey, ~2.1:1).
      Stays well below hint/muted text (5.2:1) and labels (9.3:1). Mirrored by
      PLACEHOLDER_COLOR in antd-theme.ts (field-tokens.test.ts checks it). */
@@ -113,7 +113,7 @@ main { view-transition-name: ak-content; }
   --color-success: #5b7553;
 
   /* Typography */
-  /* HDD-TODO #81 — 'Noto Sans Arabic' is deliberately NOT appended here.
+  /* HDD-TODO #80 — 'Noto Sans Arabic' is deliberately NOT appended here.
      Previously every font stack (app-wide included) carried it as a
      fallback, so any Arabic text anywhere in the app silently rendered in
      Noto Sans Arabic. Per CLAUDE.md, that fallback-append is meant for SMS
@@ -131,7 +131,7 @@ html {
      derived from the same value in antd-theme.ts / useFontSize.ts, since
      antd's px-based tokens don't inherit this rem scaling on their own. */
   font-size: var(--font-size-root, 18px);
-  /* HDD-TODO #79 — second binding of the same signal as AppLayout.astro's
+  /* HDD-TODO #78 — second binding of the same signal as AppLayout.astro's
      <meta name="color-scheme" content="dark">; the palette is fixed
      AMOLED black, never toggled, so this is always "dark". */
   color-scheme: dark;
@@ -188,14 +188,14 @@ input[type="checkbox"] {
   background: #4a4038;
 }
 
-/* HDD-TODO #81, revised — 'Noto Sans Arabic' fallback and --font-arabic (the
+/* HDD-TODO #80, revised — 'Noto Sans Arabic' fallback and --font-arabic (the
    user's actual chosen font, from AppearancePane's "Arabic fonts" dropdown)
    are both scoped to elements that render actual SMS message body text
    (SmsBodyWell, SmsBodyModal, the inline SMS previews in TriageTable/
    BulkImportPane's staging table/SearchPalette results, ManualMessageDialog's
    compose textarea, TypeBuilder's raw-sample text) — not app-wide, and not
    applied to general free-text input elsewhere (account names, bank display
-   names). Originally (#81) the Latin/Arabic font dropdowns shared one
+   names). Originally (#80) the Latin/Arabic font dropdowns shared one
    --font-family value app-wide, with only the Noto Sans Arabic *fallback*
    scoped to SMS text; picking an Arabic font there changed the whole UI's
    font, not just SMS body text, which read as a bug once #9/#10/#11/#17's
@@ -236,7 +236,7 @@ input[type="checkbox"] {
   --color-card-glass: rgba(255, 255, 255, 0.055);
   --color-card-glass-border: rgba(255, 255, 255, 0.07);
   --color-card-glass-inset: rgba(255, 255, 255, 0.07);
-  /* HDD-TODO #306 — mobile card FAHEDPIS states beyond Idle. Only Selected,
+  /* HDD-TODO #176 — mobile card FAHEDPIS states beyond Idle. Only Selected,
      Error and Disabled are implemented (owner-scoped); Focus/Hover/Active/
      Pressed stay specced-but-unbuilt in card-spec-sheet.html §01 since
      nothing on a mobile card triggers them. Each value is the real
@@ -250,6 +250,7 @@ input[type="checkbox"] {
 }
 .ak-sms-text {
   font-family: var(--font-arabic), var(--font-sans), var(--font-arabic-fallback);
+  font-weight: var(--font-weight-arabic, 400);
 }
 
 /* Items 18/19.1/19.2 — NotificationHost's estus-flask toast system. */
@@ -308,10 +309,10 @@ input[type="checkbox"] {
   }
 }
 
-/* HDD-TODO #178 — From/To cell edit icon (AccountCell.tsx), same hover-
+/* HDD-TODO #118 — From/To cell edit icon (AccountCell.tsx), same hover-
    reveal pattern as the KVP copy button just above: hidden until the cell
    is hovered, always shown on touch devices via the @media branch.
-   HDD-TODO #224 — the "override this account" icon sits to the edit icon's
+   HDD-TODO #155 — the "override this account" icon sits to the edit icon's
    left, sharing the same hover-reveal/tint rules so the pair shows and
    hides together. */
 .ak-account-cell .ak-account-cell-edit-btn,
@@ -345,7 +346,7 @@ input[type="checkbox"] {
   }
 }
 
-/* HDD-TODO #237 follow-up — Category/Tag glyph badges (Amount cell,
+/* HDD-TODO #168 follow-up — Category/Tag glyph badges (Amount cell,
    CategoryTagBadges.tsx). No room for an adjacent edit icon like the
    From/To pattern above in a 24px square, so hover overlays a pencil icon
    over the glyph instead, under an opaque ember fill (deliberately opaque,
@@ -409,7 +410,7 @@ input[type="checkbox"] {
   }
 }
 
-/* HDD-TODO #183 (revised — the owner's "FAHEDPI" spec, now a
+/* HDD-TODO #123 (revised — the owner's "FAHEDPI" spec, now a
    standing convention in CLAUDE.md: every interactive element needs
    Focus/Active/Hover/Error/Disabled/Pressed/Idle states). First pass here
    used a filter-based brightness lift for Hover; that's been replaced —
@@ -434,7 +435,7 @@ input[type="checkbox"] {
    light pill at that scale would visually overwhelm the card around it, so
    they keep their existing (still real, just not literal-inversion) hover/
    focus states instead of inheriting this blanket rule.
-   .ak-account-select-trigger (FireflyAccountSelect.tsx, HDD-TODO #198) is
+   .ak-account-select-trigger (FireflyAccountSelect.tsx, HDD-TODO #138) is
    excluded for the opposite reason — it's too LARGE, not too small: a
    full-width form-field control, not an icon button. A full opaque
    background swap read as a "flashbang" at that size. Keeps its own
@@ -476,7 +477,7 @@ button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.a
   filter: brightness(1.55);
   transform: var(--ak-press-transform);
 }
-/* HDD-TODO #198 follow-up — antd's DatePicker/TimePicker clear ("×")
+/* HDD-TODO #138 follow-up — antd's DatePicker/TimePicker clear ("×")
    control is a real 16×16 <button class="ant-picker-clear"> with no
    .ant-btn class, so it correctly picks up the invert rule above (the
    owner wants that — the light fill shining through the icon's carved-out
@@ -487,7 +488,7 @@ button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.a
   border-radius: 50%;
 }
 
-/* HDD-TODO #224 follow-up — AccountOverridesPane's "Original account name"
+/* HDD-TODO #155 follow-up — AccountOverridesPane's "Original account name"
    input (SettingsPopup.tsx) is a bare inline-styled native <input> with no
    CSS class, so it had no hover feedback and relied on the UA default
    focus outline. Same reasoning as .ak-account-select-trigger above: the
@@ -524,11 +525,26 @@ button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.a
   box-shadow: inset 0 0 0 2px var(--color-ember);
   border-color: var(--color-ember);
 }
+/* HDD-TODO #241 — FAHEDPIS Focus for every plain native input in Settings
+   (Modal + Drawer carry .ak-settings-root). Text-like: same inset ember ring
+   as .ak-override-input (unclippable in the scroll pane). Inline styles set no
+   box-shadow/outline, so these win. antd inputs/selects/pickers excluded. */
+.ak-settings-root input:not(.ant-input):not([role='combobox']):not(.ant-picker input):not([type='range']):not([type='checkbox']):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-ember);
+}
+/* Range/checkbox: an inset shadow doesn't paint on native widgets, so a 2px
+   ember outline with 2px offset (the pane has padding around these). */
+.ak-settings-root input[type='range']:focus-visible,
+.ak-settings-root input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--color-ember);
+  outline-offset: 2px;
+}
 button:not(.ant-btn):not(.ak-autotag-head):focus-visible {
   outline: 2px solid var(--color-ember);
   outline-offset: 2px;
 }
-/* HDD-TODO #359 — toast action button ("Open Settings"). A small control, so
+/* HDD-TODO #229 — toast action button ("Open Settings"). A small control, so
    Hover/Active come from the blanket plain-<button> invert rules above and
    Focus from the blanket ember outline rule; only Idle/Disabled live here.
    Squircle radius 4 = antd-theme.ts borderRadius token. */
@@ -540,7 +556,7 @@ button:not(.ant-btn):not(.ak-autotag-head):focus-visible {
 }
 .ak-toast-action-btn:disabled { color: var(--color-muted); border-color: var(--color-border); cursor: not-allowed; }
 
-/* HDD-TODO #344 — auto-tag rule accordion header. A large surface, so Hover
+/* HDD-TODO #214 — auto-tag rule accordion header. A large surface, so Hover
    steps the card's glass fill up one notch instead of inverting (excluded
    from the blanket invert rule above). Focus is an inset ember ring: the
    header sits in the scrollable Settings pane, which clips outline-offset
@@ -574,7 +590,7 @@ button:not(.ant-btn):not(.ak-autotag-head):focus-visible {
 .ak-autotag-head-to {
   flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
-/* HDD-TODO #344 — read-only twin of antd's Select mode="tags" selection item
+/* HDD-TODO #214 — read-only twin of antd's Select mode="tags" selection item
    (antd 6.5.0 select/style/select-input-multiple.js + token.js, tokens from
    theme.getDesignToken(buildAmoledTheme(16, fs)) with darkAlgorithm):
    background colorFillSecondary rgba(255,255,255,0.12); radius
@@ -633,7 +649,7 @@ button:not(.ant-btn):disabled {
   :root {
     --ak-toast-clearance: 10px;
   }
-  /* HDD-TODO #308 — same defect #243 fixed on .ak-bulk-actions-bar, in a
+  /* HDD-TODO #178 — same defect #174 fixed on .ak-bulk-actions-bar, in a
      second place: the offset used to be a hand-guessed
      `calc(56px + env(safe-area-inset-bottom) + 12px)`, which both overstated
      the nav's real height (~43px in practice, and not a fixed number — see
@@ -655,7 +671,7 @@ button:not(.ant-btn):disabled {
   }
 }
 
-/* Item #32 — ReviewTable's bulk-selection action bar (Send/Re-match/Delete
+/* Item #31 — ReviewTable's bulk-selection action bar (Send/Re-match/Delete
    selected/Cancel) sits inline next to the "Pending Review" heading on
    desktop. On mobile it's pinned above the fixed bottom tab bar instead, so
    it stays reachable without scrolling back to the top of a long list — and
@@ -665,7 +681,7 @@ button:not(.ant-btn):disabled {
    JS inline style.bottom can't respond to this breakpoint, so the offset
    lives here rather than in ReviewTable.tsx.
 
-   HDD-TODO #243 — the offset used to be a hand-guessed
+   HDD-TODO #174 — the offset used to be a hand-guessed
    `calc(56px + env(safe-area-inset-bottom))`, which produced a visible gap
    above the nav for two independent reasons: 56px overstated the real nav
    height (~42px in practice, and not even a fixed number — see
@@ -861,7 +877,7 @@ tr.ak-row-highlight > td {
   padding: 0 16px;
 }
 
-/* HDD-TODO #230 — the fixed-right Actions column (Review/History/Triage/
+/* HDD-TODO #161 — the fixed-right Actions column (Review/History/Triage/
    Ignored, all via the antd-table-actions-fixed-right-nowrap skill) let
    the scrolled-under row/header content bleed through its own button
    labels while scrolling a wide table horizontally. Root cause: antd's
@@ -869,7 +885,7 @@ tr.ak-row-highlight > td {
    gets, both <th> and <td> — see fixed.js in antd's own source) draws its
    background from the single `tableBg` token, which is intentionally the
    same translucent colorBgContainer (rgba(19,17,16,0.4), see
-   antd-theme.ts's HDD-TODO #48/#180 history) used for the WHOLE table's
+   antd-theme.ts's HDD-TODO #47/#120 history) used for the WHOLE table's
    deliberate ember-canvas-bleed-through look. That token can't be
    overridden for just this one column — antd reuses it for the table's
    own root background too — so the fix has to target the fixed-cell
@@ -937,7 +953,7 @@ tr.ak-row-highlight > td {
   background: color-mix(in srgb, var(--color-ember) 25%, transparent);
 }
 
-/* HDD-TODO #326 — #324 half 2 put `overflow: hidden` on the <th>/<td>
+/* HDD-TODO #196 — #194 half 2 put `overflow: hidden` on the <th>/<td>
    itself (ColumnResize.tsx's shrinkStyle/onCell), but `table-layout: auto`
    decides a column's minimum width by walking down to whichever descendant
    box actually OWNS the unbreakable content; an ancestor's `overflow`
@@ -961,16 +977,16 @@ tr.ak-row-highlight > td {
    - Amount body: render() returns a `display:flex; flex-direction:column`
      span as the <td>'s direct child; THAT box's own auto-width (not the
      <td>'s) is what table-layout:auto measures, because it establishes
-     its own formatting context one level below where #324 put
+     its own formatting context one level below where #194 put
      `overflow: hidden`. Amount's header also carries a sorter AND a
      custom filter-range icon (two icons, `whiteSpace: nowrap` to keep
-     them from wrapping — see the column's own #3/#42 comment in
+     them from wrapping — see the column's own #3/#41 comment in
      ReviewTable.tsx) sitting right at the <td>'s own pre-fix width, so
      unlike Status, the header here is a plausible SECOND contributor,
      not just the body — hence fixing both <th> and <td> below, not body
      alone.
 
-   #326 follow-up (the reopened half): this rule set measurably lowered
+   #196 follow-up (the reopened half): this rule set measurably lowered
    each column's PREFERRED width (Status 130 -> 118.44px, Amount 153.63 ->
    150.83px) but could never make the stored floor reachable, because
    `table-layout: auto` + `scroll.x` means the column is laid out at its
@@ -982,7 +998,7 @@ tr.ak-row-highlight > td {
    what lets the pinning child (notably antd `Tag`'s own inline 96px)
    actually shrink and ellipsize INSIDE the fixed width instead of being
    hard-clipped mid-glyph. Their known cost is unchanged from the accepted
-   #326 trade-off — Status pills go ragged instead of equal-width — except
+   #196 trade-off — Status pills go ragged instead of equal-width — except
    that under `fixed` every resizable column carries a stored width, so
    that happens table-wide at the switchover rather than per dragged
    column.
@@ -1019,7 +1035,7 @@ tr.ak-row-highlight > td {
    it is set on, not a nested flex child's overflowing text, and adding a
    second definite-width/ellipsis layer on every possible inner span was
    judged not worth the added surface for a hard cutoff that is already
-   the accepted outcome elsewhere (#324's own entry already records this
+   the accepted outcome elsewhere (#194's own entry already records this
    same hard-clip limit for Amount's "needs base amount" branch). Not a
    regression either way: before this fix these columns could not shrink
    this far at all. */
@@ -1047,14 +1063,14 @@ tr.ak-row-highlight > td {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 
-/* HDD-TODO #330 — antd's AutoComplete input clips mid-glyph (text-overflow:
+/* HDD-TODO #200 — antd's AutoComplete input clips mid-glyph (text-overflow:
    clip) when the value outgrows the field, e.g. the half-width Category in a
    split part card at 390px. Opt-in via className so no other Select changes. */
 .ak-ellipsis-input .ant-select-input {
   text-overflow: ellipsis;
 }
 
-/* HDD-TODO #332 — From/To account picker: the panel grows out of its field.
+/* HDD-TODO #202 — From/To account picker: the panel grows out of its field.
    Class names come from rc-motion via Popover's motion.motionName
    (FireflyAccountSelect.tsx). Duration/easing are antd's own tokens
    (motionDurationMid 0.2s, motionEaseOutQuint / motionEaseInQuint, read from
@@ -1122,7 +1138,7 @@ tr.ak-row-highlight > td {
   }
 }
 
-/* HDD-TODO #333 — every antd field takes the From/To trigger's idle surface.
+/* HDD-TODO #203 — every antd field takes the From/To trigger's idle surface.
    antd 6 reads the idle background of Input/TextArea/AutoComplete input,
    DatePicker/TimePicker and InputNumber from the GLOBAL colorBgContainer var
    (shared with Table/Card/Button, so the token itself must stay translucent).
@@ -1136,7 +1152,7 @@ tr.ak-row-highlight > td {
   --ant-color-bg-container: #0a0908;
 }
 
-/* HDD-TODO #333 — Select/AutoComplete hover background. antd 6.5.0's Select has
+/* HDD-TODO #203 — Select/AutoComplete hover background. antd 6.5.0's Select has
    no hover-bg token (hover reads --ant-select-selector-bg, same as idle; only
    Input/DatePicker/InputNumber expose hoverBg), so this is one scoped rule.
    Value mirrors FIELD_BG_HOVER in antd-theme.ts (field-tokens.test.ts checks
@@ -1145,7 +1161,7 @@ tr.ak-row-highlight > td {
   background-color: #0f0d0b;
 }
 
-/* HDD-TODO #333 — native (non-antd) inputs/textareas take the same placeholder
+/* HDD-TODO #203 — native (non-antd) inputs/textareas take the same placeholder
    colour as antd fields (antd gets it from the colorTextPlaceholder token). */
 input::placeholder,
 textarea::placeholder {

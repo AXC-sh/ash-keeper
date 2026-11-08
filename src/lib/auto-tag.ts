@@ -51,12 +51,12 @@ export interface AutoTagMatch {
 }
 
 // Exact match, trimmed on both sides, CASE-SENSITIVE — mirroring
-// applyAccountOverride (resolve-accounts.ts) exactly, deliberately. A rule
+// findAccountOverride (resolve-accounts.ts) exactly, deliberately. A rule
 // created through the UI always carries the identical string the resolver
 // produced, and matching case-insensitively here while the account_overrides
 // tier matches case-sensitively would let a rule fire on a name that tier
 // would not have redirected. Revisitable, but it must move in lockstep with
-// applyAccountOverride if it ever does.
+// findAccountOverride if it ever does.
 //
 // A null rule value is a wildcard (unreachable today, see AutoTagRuleRow).
 // A null message value never matches a criterion that IS set — an
@@ -83,7 +83,7 @@ function setsCategory(rule: AutoTagRuleRow): boolean {
 //
 // Conflict resolution (owner Decision 2): category from the highest
 // specificity among the rules that actually set one, tie-broken by LOWEST
-// id (oldest wins, matching applyAccountOverride's .find() over rowid
+// id (oldest wins, matching findAccountOverride's .find() over rowid
 // order); tags unioned across every matched rule, ordered by rule id then
 // array order, trimmed and deduped.
 //
@@ -149,7 +149,7 @@ export function matchAutoTagRules(criteria: AutoTagCriteria, rules: AutoTagRuleR
 // match) or not heading for a post at all.
 const SEEDABLE_STATUSES: readonly string[] = ['pending_review', 'auto_approved', 'post_failed'];
 
-// HDD-TODO #339 — the `posted` opt-in's guard: rows with a live Firefly
+// HDD-TODO #209 — the `posted` opt-in's guard: rows with a live Firefly
 // transaction. 'deleted' keeps its transaction id but has nothing left to
 // write to.
 const POSTED_STATUSES: readonly string[] = ['approved', 'auto_approved', 'edit_failed'];
@@ -202,18 +202,18 @@ const NO_MATCH: AutoTagApplyResult = {
 // rule registry.
 //
 // Contract deliberately cloned from the since-removed fx.ts
-// resolveBaseAmount (deleted with track_available_balance, HDD-TODO #236):
+// resolveBaseAmount (deleted with track_available_balance, HDD-TODO #167):
 // takes a message id plus a db handle, re-reads the row itself rather than
 // trusting a caller-supplied copy, is idempotent, and no-ops rather than
 // clobbering. That is what makes it safe to call on every classification
 // transition.
 //
 // CALL SITES — now the canonical list of classification transitions, since
-// resolveBaseAmount's own copy of it went away with #236 (see
+// resolveBaseAmount's own copy of it went away with #167 (see
 // .claude/skills/per-message-enrichment-call-sites). Deliberately excludes
 // the two edit paths (editMessage/editPostedMessage — neither changes
 // typeId). Keep this comment in sync if a sixth transition is ever added;
-// HDD-TODO #166 is the precedent for why (bulk-import commit was "the one
+// HDD-TODO #106 is the precedent for why (bulk-import commit was "the one
 // path that skipped" the then-existing enrichment step and silently blocked
 // Approve on foreign-currency rows — identical fan-out available here):
 //   1. src/lib/pipeline.ts        — ingest
@@ -228,7 +228,7 @@ const NO_MATCH: AutoTagApplyResult = {
 // BEFORE any autoPostMessage (or an auto-approved transaction posts to
 // Firefly with no category, fixable only by an edit-posted round trip).
 //
-// HDD-TODO #339 — `posted: true` swaps the status guard for POSTED_STATUSES
+// HDD-TODO #209 — `posted: true` swaps the status guard for POSTED_STATUSES
 // and NEVER writes, whatever dryRun says: a local write without a Firefly
 // re-push would leave the row out of sync with its transaction. The caller
 // (applyAutoTagRulesToPosted, actions.ts) writes the returned values through

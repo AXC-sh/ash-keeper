@@ -26,7 +26,7 @@ node dist/server/entry.mjs   # start the production build (run from the repo roo
 
 Migrations apply automatically on startup. Both `pnpm dev` and the production server resolve `src/db/migrations` and `./data/ashkeeper.sqlite` relative to the working directory, so start them from the repo root.
 
-Other scripts: `pnpm test` (vitest), `pnpm db:generate` (create a migration after a schema change), `pnpm preview`.
+Other scripts: `pnpm test` (vitest), `pnpm db:generate` (create a migration after a schema change), `pnpm preview`, `pnpm test:e2e` (Playwright; needs the dev server running on port 4321).
 
 The Firefly III URL and Personal Access Token are not set in `.env`. Enter them in the app under Settings, where the connection is tested before it is saved.
 
@@ -34,19 +34,23 @@ If you reach the app from anywhere other than `localhost`/`127.0.0.1` on the mac
 
 The Tasker webhook and the browser UI are different clients. If you put the app behind an access gateway, protect them with separate policies: a machine credential for the webhook, a human login for the UI.
 
+## Install
+
+Scripts for Alpine 3.24 (bare metal) and Docker, run as root: see [docs/INSTALL.md](docs/INSTALL.md).
+
 ## Run with Docker
 
 ```
-docker compose up -d --build
+curl -fsSL https://raw.githubusercontent.com/ahmadhadidi/ash-keeper/main/scripts/install.sh | sh -s -- --docker
 ```
 
-The UI is on port 4321. Set `ALLOWED_HOSTS` in `compose.yaml` (comma-separated bare hostnames, e.g. `ashkeeper.example.com,192.168.1.50`) unless you only use `localhost`.
+Or by hand from a checkout: put `ALLOWED_HOSTS="ashkeeper.example.com,192.168.1.50"` (bare hostnames; omit for `localhost` only) in a `.env` file next to `compose.yaml`, then `docker compose up -d --build`. The UI is on port 4321.
 
-Data lives in `./data` (SQLite plus its `-wal`/`-shm` files), mounted at `/app/data`. The container runs as the `node` user (uid 1000), so `./data` must be writable by uid 1000 (`chown 1000:1000 data` as root, or `chmod 777 data` on a private host). Migrations apply on startup.
+Data (SQLite plus its `-wal`/`-shm` files) lives in the named volume `ash-keeper-data`, mounted at `/app/data`. Migrations apply on startup.
 
-Upgrade: `git pull && docker compose up -d --build`.
+Update: `scripts/update.sh --docker`. Remove: `scripts/uninstall.sh --docker` (keeps the volume; `--purge` deletes it).
 
-Backup: stop the container and copy `data/`, or run `sqlite3 data/ashkeeper.sqlite ".backup backup.sqlite"` while it runs. The Settings Restart button works through the `restart: unless-stopped` policy.
+Backup: `docker compose stop`, then copy the volume's contents, or run `sqlite3 ashkeeper.sqlite ".backup backup.sqlite"` against a copy. The Settings Restart button works through the `restart: unless-stopped` policy.
 
 ## Repository layout
 

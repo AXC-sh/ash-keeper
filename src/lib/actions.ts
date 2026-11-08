@@ -1,4 +1,4 @@
-import { eq, and, inArray } from 'drizzle-orm';
+import { eq, and, inArray, sql } from 'drizzle-orm';
 import { db as defaultDb, type AppDb } from '../db/index.js';
 import { messages, messageTypes, cardAccounts, accountOverrides, settings, ignoreRules, banks, autoTagRules, MANUAL_BANK_SLUG } from '../db/schema.js';
 import { classify, diagnosePattern, projectFields, type ExtractedFields, type PatternDiagnosis } from './classify.js';
@@ -10,11 +10,14 @@ import {
   getTransactionGroup,
   withExplicitClears,
   FireflyPostError,
+  FireflyConnectionError,
   normalizeExtractedCurrency,
 } from './firefly.js';
+import { decideDirection, fetchAccountTypeIndex, fitAccountIds, AccountKindError, type AccountTypeIndex } from './dynamic-direction.js';
 import { broadcastMessage } from './sse.js';
 import { getBaseCurrency, loadCurrencyOverrides } from './fx.js';
 import { applyAutoTagRules, buildAutoTagContext } from './auto-tag.js';
+import { applyAutoApproveRule, autoApproveRuleStillAllows, findWaitingForRule } from './auto-approve.js';
 import { resolveMessageAccounts, toResolutionRow } from './resolve-accounts.js';
 import { parseStoredSplits, splitAmounts, withResponseJournalIds, readResponseJournals, assignJournalIds, SplitError, type SplitPart } from './splits.js';
 
@@ -22,7 +25,7 @@ export class MessageNotFoundError extends Error {
   constructor(public readonly id: number) { super(`Message not found: ${id}`); }
 }
 
-// HDD-TODO #176 — thrown by diagnoseMessageMatch for an unknown type id, or
+// HDD-TODO #116 — thrown by diagnoseMessageMatch for an unknown type id, or
 // (defense in depth) a type belonging to a different bank than the message.
 export class MessageTypeNotFoundError extends Error {
   constructor(public readonly id: number) { super(`Message type not found: ${id}`); }
@@ -34,21 +37,52 @@ export class MessageNotReviewableError extends Error {
   }
 }
 
-// HDD-TODO #157 — guards editPostedMessage/deletePostedMessage, which only
+// #258 — another path is POSTing this message to Firefly right now.
+export class MessagePostInProgressError extends Error {
+  constructor(public readonly id: number) { super('This message is already being posted'); }
+}
+
+// #258 — ids whose create-POST to Firefly is in flight. Every path that can
+// create a transaction (approveMessage, autoPostMessage, retryFailedPosts,
+// and through them bulk approve, apply-waiting, ingest, triage, manual tx)
+// takes the id here before reading the row's status, so a second caller
+// either gets MessagePostInProgressError or skips the row.
+// shortcut: in-process Set, correct only for one Node process; a second
+// process (cluster, two containers on one DB) needs a DB claim column.
+const posting = new Set<number>();
+
+async function withPostingLock<T>(id: number, fn: () => Promise<T>): Promise<T> {
+  if (posting.has(id)) throw new MessagePostInProgressError(id);
+  posting.add(id);
+  try {
+    return await fn();
+  } finally {
+    posting.delete(id);
+  }
+}
+
+// HDD-TODO #97 — guards editPostedMessage/deletePostedMessage, which only
 // operate on a row that already has a live Firefly transaction ('approved'
 // or 'edit_failed'; editPostedMessage also takes a posted 'auto_approved'
-// row, HDD-TODO #339). Deliberately a distinct class from
+// row, HDD-TODO #209). Deliberately a distinct class from
 // MessageNotReviewableError: "reviewable" is about the pending_review/
 // post_failed pre-post lifecycle, a different concept from "already posted
 // and can be corrected/removed."
 export class MessageNotPostedError extends Error {
   constructor(public readonly status: string) {
-    super(`Message status '${status}' is not an already-posted transaction (must be 'approved' or 'edit_failed')`);
+    super(`Message status '${status}' is not an already-posted transaction (must be 'approved', 'edit_failed' or posted by an Auto approve entry)`);
   }
 }
 
 export class FireflyNotConfiguredError extends Error {
   constructor() { super('Firefly URL or token is not configured'); }
+}
+
+// HDD-TODO #243 — a 'dynamic' type row whose From/To account types don't
+// decide a Firefly type (and has no per-row override). Approve → 409; an
+// auto-approve row goes to pending_review instead of posting.
+export class DirectionUndecidableError extends Error {
+  constructor(public readonly id: number) { super('Pick a direction for this message (Edit)'); }
 }
 
 export class MissingBaseAmountError extends Error {
@@ -62,7 +96,7 @@ export class MissingBaseAmountError extends Error {
 // thrown, so callers (the API route) should surface .message to the human
 // rather than treating this as an unexpected server error.
 export class FireflyPostFailedError extends Error {
-  // HDD-TODO #359 — HTTP status Firefly returned (0 = unreachable), null when
+  // HDD-TODO #229 — HTTP status Firefly returned (0 = unreachable), null when
   // the failure never involved Firefly. Surfaced as X-Firefly-Status.
   constructor(message: string, public readonly fireflyStatus: number | null = null) {
     super(message);
@@ -78,13 +112,13 @@ function assertBaseAmountResolved(
   baseCurrency: string,
   overrides: Record<string, string>,
 ): void {
-  // HDD-TODO #158 — compare the normalized ISO code, not the raw extracted
+  // HDD-TODO #98 — compare the normalized ISO code, not the raw extracted
   // string. An Arabic currency name that normalizes to the same ISO code as
   // the base currency (e.g. "دينار أردني" when base is JOD) is same-currency
   // and must not be treated as foreign just because its raw text differs
   // from the base-currency setting. Falls back to the raw text when
   // normalizeExtractedCurrency doesn't recognize it (a string not in the
-  // overrides registry) — same as the pre-#158 behavior for that case,
+  // overrides registry) — same as the pre-#98 behavior for that case,
   // still compared against baseCurrency so it's still flagged as
   // foreign/unresolved.
   if (isForeignCurrency(msg.extractedCurrency, baseCurrency, overrides) && !msg.computedBaseAmount) {
@@ -92,7 +126,7 @@ function assertBaseAmountResolved(
   }
 }
 
-// The #158 comparison above, shared with bulkApproveMessages and the #330
+// The #98 comparison above, shared with bulkApproveMessages and the #200
 // split gate so "foreign" means one thing everywhere.
 function isForeignCurrency(currency: string | null, baseCurrency: string, overrides: Record<string, string>): boolean {
   const normalized = normalizeExtractedCurrency(currency, overrides) ?? currency;
@@ -101,7 +135,7 @@ function isForeignCurrency(currency: string | null, baseCurrency: string, overri
 
 type MessageRow = typeof messages.$inferSelect;
 
-// HDD-TODO #330 — `splits` on success is the row's split value with every
+// HDD-TODO #200 — `splits` on success is the row's split value with every
 // journalId rewritten from the Firefly response (null for an unsplit row);
 // every success write persists it. requestPayload is null on failure only
 // when nothing was sent to Firefly (a SplitError, or edit's pre-PUT GET
@@ -129,7 +163,7 @@ function failureFields(attempt: Extract<FireflyPostAttempt, { ok: false }>) {
 // Resolves card/account → account and builds the Firefly transaction
 // payload for a message — the part shared identically between a fresh POST
 // (attemptFireflyPost) and re-pushing an edit via PUT to an already-posted
-// transaction (attemptFireflyEdit, HDD-TODO #157). resolveAccounts is the
+// transaction (attemptFireflyEdit, HDD-TODO #97). resolveAccounts is the
 // single source of truth, shared with the Review/History/Triage/Ignored
 // "From"/"To" column display so the two can never disagree about which
 // account a message actually posts under. Throws for precondition failures
@@ -137,11 +171,11 @@ function failureFields(attempt: Extract<FireflyPostAttempt, { ok: false }>) {
 type BuiltPayload = {
   cfg: { fireflyUrl: string; fireflyToken: string };
   payload: ReturnType<typeof buildTransactionPayload>;
-  // HDD-TODO #330 — the parsed split, reused when mapping response journal ids.
+  // HDD-TODO #200 — the parsed split, reused when mapping response journal ids.
   parts: SplitPart[] | null;
 };
 
-// HDD-TODO #347 — a manual transaction (source 'manual_tx') has no type; its
+// HDD-TODO #217 — a manual transaction (source 'manual_tx') has no type; its
 // own direction/description stand in for one. A blank-template type with no
 // static accounts, so its From/To come only from tier 0 (manualFrom/ToAccount).
 function manualTxType(msg: MessageRow) {
@@ -159,7 +193,18 @@ function manualTxType(msg: MessageRow) {
   };
 }
 
-function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): BuiltPayload {
+// #262 S1 — re-pushing a posted row: a side its last sent payload named
+// without an id, under the same name, posts by name again (no looked-up id),
+// so the transaction stays on the account it landed on. A changed name or a
+// picked id follows the normal rules.
+function postedByName(msg: MessageRow, side: 'source' | 'destination', name: string | null): boolean {
+  if (!msg.fireflyTransactionId || name == null) return false;
+  let tx: Record<string, unknown> | undefined;
+  try { tx = JSON.parse(msg.fireflyRequestPayload ?? 'null')?.transactions?.[0]; } catch { return false; }
+  return !!tx && tx[`${side}_id`] === undefined && tx[`${side}_name`] === name;
+}
+
+async function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): Promise<BuiltPayload> {
   let type;
   if (msg.typeId) {
     type = db.select().from(messageTypes).where(eq(messageTypes.id, msg.typeId)).get();
@@ -170,7 +215,7 @@ function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): BuiltPayload
     throw new Error(`Message ${msg.id} has no typeId — cannot build Firefly payload`);
   }
 
-  // HDD-TODO #177 — converged onto resolveMessageAccounts (the same path
+  // HDD-TODO #117 — converged onto resolveMessageAccounts (the same path
   // attachResolvedFrom/attachResolvedTo use for Review/History display)
   // instead of 3 separate single-row queries + a direct resolveAccounts()
   // call — this is what makes chain resolution (a card_accounts row
@@ -180,7 +225,7 @@ function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): BuiltPayload
   // mappings may point through) since resolveMappingChain only needs id
   // lookups, not a second bank-scoped query per hop.
   const cardMappings = db.select().from(cardAccounts).where(eq(cardAccounts.bankSlug, msg.bankSlug)).all();
-  // HDD-TODO #214 — global, unscoped (not bank-filtered like cardMappings
+  // HDD-TODO #154 — global, unscoped (not bank-filtered like cardMappings
   // above) final redirect tier, applied inside resolveMessageAccounts after
   // every other tier.
   const overrides = db.select().from(accountOverrides).all();
@@ -190,19 +235,29 @@ function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): BuiltPayload
   // post. The default (includeManual: true) keeps tier 0 — the per-message
   // manual redirect — in play for the real Firefly payload, which is the
   // behaviour that was here before.
-  const { source: sourceAccount, destination: destinationAccount } = resolveMessageAccounts(
-    toResolutionRow(msg, type),
-    cardMappings,
-    overrides,
-  );
+  const resolved = resolveMessageAccounts(toResolutionRow(msg, type), cardMappings, overrides);
+  const { source: sourceAccount, destination: destinationAccount } = resolved;
+  let { sourceId, destinationId } = resolved;
 
   const cfg = db.select().from(settings).where(eq(settings.id, 1)).get();
   if (!cfg || !cfg.fireflyUrl || !cfg.fireflyToken) throw new FireflyNotConfiguredError();
 
-  // HDD-TODO #330 — throws SplitError on a malformed stored value;
+  // HDD-TODO #243 — a dynamic type stands in a fixed direction here, the same
+  // seam manualTxType() uses: the row's override, else decided from the
+  // accounts (throws FireflyConnectionError when Firefly is unreachable).
+  let direction = type.direction !== 'dynamic' ? type.direction : msg.direction;
+  let index: AccountTypeIndex | null = null;
+  if (!direction) {
+    index = await fetchAccountTypeIndex(cfg.fireflyUrl, cfg.fireflyToken);
+    direction = decideDirection(sourceAccount, destinationAccount, index, { from: sourceId, to: destinationId });
+  }
+  if (!direction) throw new DirectionUndecidableError(msg.id);
+  const fixedDirection = direction;
+
+  // HDD-TODO #200 — throws SplitError on a malformed stored value;
   // tryBuildPayload turns that into a recorded failure.
   const parts = parseStoredSplits(msg.splits);
-  const payload = buildTransactionPayload(
+  const build = () => buildTransactionPayload(
     {
       id: msg.id,
       smsTs: msg.smsTs,
@@ -218,40 +273,70 @@ function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): BuiltPayload
       extractedToAccount: msg.extractedToAccount,
       customNote: msg.customNote,
       category: msg.category,
-      // HDD-TODO #229 — messages.tags is raw JSON text (same convention as
+      // HDD-TODO #160 — messages.tags is raw JSON text (same convention as
       // tokenValues), parsed here into the real array buildTransactionPayload
       // expects.
       tags: msg.tags ? (JSON.parse(msg.tags) as string[]) : null,
       splits: parts,
     },
     {
-      name: type.name, direction: type.direction, descriptionTemplate: type.descriptionTemplate,
+      name: type.name, direction: fixedDirection, descriptionTemplate: type.descriptionTemplate,
       useExternalId: type.useExternalId,
       errorIfDuplicateHash: type.errorIfDuplicateHash,
     },
     sourceAccount,
     destinationAccount,
     loadCurrencyOverrides(db),
+    { source: sourceId, destination: destinationId },
   );
+  // Built first so a bad split fails before the accounts lookup below.
+  let payload = build();
+
+  // #262 — ids are checked against the kinds Firefly accepts for this type
+  // (fitAccountIds): a picked id of the wrong kind stops the post; a name that
+  // is one of YOUR accounts and an expense/revenue posts your account's id
+  // only where that kind fits (owner decision B, narrowed by M3). A fixed
+  // direction's lookup is soft: a failed fetch posts unchecked, as before.
+  if (!index && (sourceAccount || destinationAccount)) {
+    index = await fetchAccountTypeIndex(cfg.fireflyUrl, cfg.fireflyToken).catch(() => null);
+  }
+  if (index) {
+    const ids = fitAccountIds(
+      fixedDirection,
+      { source: sourceAccount, destination: destinationAccount },
+      { source: sourceId, destination: destinationId },
+      index,
+      { source: postedByName(msg, 'source', sourceAccount), destination: postedByName(msg, 'destination', destinationAccount) },
+    );
+    if (ids.source !== sourceId || ids.destination !== destinationId) {
+      sourceId = ids.source;
+      destinationId = ids.destination;
+      payload = build();
+    }
+  }
 
   return { cfg: { fireflyUrl: cfg.fireflyUrl, fireflyToken: cfg.fireflyToken }, payload, parts };
 }
 
-// HDD-TODO #330 — a SplitError (stored split no longer fits the total, a
+// HDD-TODO #200 — a SplitError (stored split no longer fits the total, a
 // base amount on a split row, malformed JSON) becomes a failed attempt
 // carrying the reason, so every caller records post_failed/edit_failed with
 // a readable message instead of a generic 500. Other precondition errors
 // (no type, Firefly unconfigured) still throw.
-function tryBuildPayload(msg: MessageRow, db: AppDb): BuiltPayload | FireflyPostAttempt {
+// HDD-TODO #243 — likewise a failed accounts fetch for a dynamic row
+// (nothing was sent; same recorded failure as an unreachable POST).
+async function tryBuildPayload(msg: MessageRow, db: AppDb): Promise<BuiltPayload | FireflyPostAttempt> {
   try {
-    return buildFireflyPayloadForMessage(msg, db);
+    return await buildFireflyPayloadForMessage(msg, db);
   } catch (err) {
     if (err instanceof SplitError) return notSent(err.message);
+    if (err instanceof AccountKindError) return notSent(err.message);
+    if (err instanceof FireflyConnectionError) return notSent(err.message, err.status);
     throw err;
   }
 }
 
-// HDD-TODO #172 — the try/catch → FireflyPostAttempt shape below was
+// HDD-TODO #112 — the try/catch → FireflyPostAttempt shape below was
 // duplicated identically between attemptFireflyPost (POST) and
 // attemptFireflyEdit (PUT); only the actual Firefly call differed. Factored
 // out so there's one place that knows how a raw postTransaction/
@@ -292,12 +377,12 @@ async function runFireflyCall(
 // precondition failures (no type, Firefly unconfigured) — never for the
 // post attempt itself, which is always reported as a result.
 async function attemptFireflyPost(msg: MessageRow, db: AppDb): Promise<FireflyPostAttempt> {
-  const built = tryBuildPayload(msg, db);
+  const built = await tryBuildPayload(msg, db);
   if ('ok' in built) return built;
   return runFireflyCall(built, () => postTransaction(built.cfg.fireflyUrl, built.cfg.fireflyToken, built.payload));
 }
 
-// HDD-TODO #157 — re-pushes a message's current (possibly just-edited)
+// HDD-TODO #97 — re-pushes a message's current (possibly just-edited)
 // fields to its existing Firefly transaction via PUT, instead of creating a
 // new one. Same shape as attemptFireflyPost otherwise: never throws for the
 // push attempt itself, always returns a result. Callers must already know
@@ -305,7 +390,7 @@ async function attemptFireflyPost(msg: MessageRow, db: AppDb): Promise<FireflyPo
 // by construction — both statuses only ever follow a prior successful
 // create).
 //
-// HDD-TODO #330 — journal ids come from a GET of the group immediately
+// HDD-TODO #200 — journal ids come from a GET of the group immediately
 // before the PUT, never from local state (which an earlier failed edit can
 // leave stale or empty). Firefly's GroupUpdateService::update(): 1 split vs
 // a 1-journal group updates that journal regardless of id; otherwise a split
@@ -314,7 +399,7 @@ async function attemptFireflyPost(msg: MessageRow, db: AppDb): Promise<FireflyPo
 // client ids, fills the rest from unused journals, and leaves the extras to
 // be deleted. If the GET fails nothing is PUT.
 async function attemptFireflyEdit(msg: MessageRow, db: AppDb): Promise<FireflyPostAttempt> {
-  const built = tryBuildPayload(msg, db);
+  const built = await tryBuildPayload(msg, db);
   if ('ok' in built) return built;
   const { cfg, payload, parts } = built;
 
@@ -336,7 +421,7 @@ async function attemptFireflyEdit(msg: MessageRow, db: AppDb): Promise<FireflyPo
     );
   }
 
-  // HDD-TODO #331 — send empty tags/category/notes explicitly so a value
+  // HDD-TODO #201 — send empty tags/category/notes explicitly so a value
   // cleared in Ashkeeper is cleared in Firefly too (POST stays unchanged).
   withExplicitClears(payload);
 
@@ -353,9 +438,9 @@ async function attemptFireflyEdit(msg: MessageRow, db: AppDb): Promise<FireflyPo
   );
 }
 
-// HDD-TODO #330 — edit-time check of a split against the row as it will
+// HDD-TODO #200 — edit-time check of a split against the row as it will
 // look after the edit (so an amount or currency changed in the same request
-// counts). Refuses a foreign-currency row (same #158 comparison as the
+// counts). Refuses a foreign-currency row (same #98 comparison as the
 // base-amount gate) or one carrying a base amount, then checks the parts
 // fit the total. Throws SplitError → 400.
 function assertSplitsFitRow(
@@ -374,8 +459,10 @@ export async function approveMessage(
   id: number,
   deps: { db: AppDb } = { db: defaultDb },
 ): Promise<void> {
-  const { db } = deps;
+  return withPostingLock(id, () => approveLocked(id, deps.db));
+}
 
+async function approveLocked(id: number, db: AppDb): Promise<void> {
   const msg = db.select().from(messages).where(eq(messages.id, id)).get();
   if (!msg) throw new MessageNotFoundError(id);
   // post_failed is retryable — the Review UI renders the same Approve
@@ -393,6 +480,8 @@ export async function approveMessage(
     db.update(messages)
       .set({
         status: 'approved',
+        // #256: the column marks only rows the rule itself posted.
+        autoApproveRuleId: null,
         fireflyTransactionId: attempt.transactionId,
         fireflyPostError: null,
         fireflyRequestPayload: attempt.requestPayload,
@@ -424,11 +513,15 @@ export async function autoPostMessage(
   id: number,
   deps: { db: AppDb } = { db: defaultDb },
 ): Promise<void> {
-  const { db } = deps;
+  if (posting.has(id)) return; // #258: another path is posting it
+  return withPostingLock(id, () => autoPostLocked(id, deps.db));
+}
 
+async function autoPostLocked(id: number, db: AppDb): Promise<void> {
   const msg = db.select().from(messages).where(eq(messages.id, id)).get();
   if (!msg) throw new MessageNotFoundError(id);
   if (msg.status !== 'auto_approved') throw new MessageNotReviewableError(msg.status);
+  if (msg.fireflyTransactionId) return; // already posted: never create a second transaction
 
   let attempt: FireflyPostAttempt;
   try {
@@ -439,6 +532,13 @@ export async function autoPostMessage(
     assertBaseAmountResolved(msg, getBaseCurrency(db), loadCurrencyOverrides(db));
     attempt = await attemptFireflyPost(msg, db);
   } catch (err) {
+    // HDD-TODO #243 — undecidable dynamic direction: a human picks it.
+    if (err instanceof DirectionUndecidableError) {
+      // A pending_review row never carries an auto-approve rule (#256).
+      db.update(messages).set({ status: 'pending_review', autoApproveRuleId: null }).where(eq(messages.id, id)).run();
+      broadcastMessage({ type: 'message:update', id, status: 'pending_review' });
+      return;
+    }
     db.update(messages)
       .set({ status: 'post_failed', fireflyPostError: err instanceof Error ? err.message : String(err) })
       .where(eq(messages.id, id))
@@ -469,6 +569,38 @@ export async function autoPostMessage(
   }
 }
 
+// #257 — "Also approve these N waiting messages now?" after an Auto approve
+// entry is added or switched on. Each row goes the same way a new message
+// does: applyAutoApproveRule (sync, takes the row only while it is still
+// pending_review, so a second click finds nothing), auto-tag, then
+// autoPostMessage with all its guards. Sequential so Firefly sees one post at
+// a time. Result lists ids by outcome; rows that changed meanwhile are left out.
+export async function approveWaitingForRule(
+  ruleId: number,
+  deps: { db: AppDb } = { db: defaultDb },
+): Promise<{ approved: number[]; failed: number[]; backToReview: number[] }> {
+  const { db } = deps;
+  const out = { approved: [] as number[], failed: [] as number[], backToReview: [] as number[] };
+  for (const id of findWaitingForRule(ruleId, db)) {
+    // #258: a human Approve is posting it; don't mark it as the rule's.
+    if (posting.has(id)) continue;
+    if (!applyAutoApproveRule(id, { db })) continue;
+    applyAutoTagRules(id, { db });
+    broadcastMessage({ type: 'message:update', id, status: 'auto_approved' });
+    try {
+      await autoPostMessage(id, { db });
+    } catch (err) {
+      console.warn(`[actions] auto-post failed for message ${id}:`, err);
+    }
+    const row = db.select({ status: messages.status, tx: messages.fireflyTransactionId })
+      .from(messages).where(eq(messages.id, id)).get();
+    if (row?.status === 'auto_approved' && row.tx) out.approved.push(id);
+    else if (row?.status === 'pending_review') out.backToReview.push(id);
+    else out.failed.push(id);
+  }
+  return out;
+}
+
 // §10.20/§7.7 — manual base-amount override. Stores the value exactly as a
 // computed one would be; no Firefly call happens here, this only unblocks
 // Approve for the row.
@@ -484,7 +616,7 @@ export function setBaseAmount(
   if (msg.status !== 'pending_review' && msg.status !== 'post_failed') {
     throw new MessageNotReviewableError(msg.status);
   }
-  // HDD-TODO #330 — splitting is refused on foreign rows, so a base amount
+  // HDD-TODO #200 — splitting is refused on foreign rows, so a base amount
   // can't be added to a split one either (→ 400). Unsplit it first.
   if (msg.splits) throw new SplitError('This transaction is split — remove the split before setting a base amount');
 
@@ -503,7 +635,7 @@ export interface EditableFields {
   extractedToAccount?: string | null;
   extractedDate?: string | null;
   extractedTime?: string | null;
-  // HDD-TODO #193 — tier-0 account override, set via the Edit-extracted-
+  // HDD-TODO #133 — tier-0 account override, set via the Edit-extracted-
   // fields popup's account picker. Plain column writes here, same as the
   // 7 fields above — mutual-exclusivity/cross-bank validation happens in
   // the API route (edit.ts/edit-posted.ts), not here; resolution itself is
@@ -513,7 +645,10 @@ export interface EditableFields {
   manualFromAccountMappingId?: number | null;
   manualToAccount?: string | null;
   manualToAccountMappingId?: number | null;
-  // HDD-TODO #201 — an explicit manual override for the §7.7 converted
+  // #262 — the picked account's Firefly id; only ever set with its name.
+  manualFromAccountId?: number | null;
+  manualToAccountId?: number | null;
+  // HDD-TODO #141 — an explicit manual override for the §7.7 converted
   // (base-currency) amount, editable directly from the Edit-extracted-
   // fields popup, same figure the §7.7 inline Popover on the Review
   // Amount column already writes via setBaseAmount(). Presence of this key
@@ -523,9 +658,9 @@ export interface EditableFields {
   // request, don't immediately overwrite it.
   computedBaseAmount?: string | null;
   customNote?: string | null;
-  // HDD-TODO #229 — Firefly category_name, plain string.
+  // HDD-TODO #160 — Firefly category_name, plain string.
   category?: string | null;
-  // HDD-TODO #229 — raw JSON text (same convention as tokenValues), not a
+  // HDD-TODO #160 — raw JSON text (same convention as tokenValues), not a
   // real array — the caller (edit.ts/edit-posted.ts) JSON.stringifies the
   // incoming string[] before it reaches here, so editMessage/
   // editPostedMessage's generic `...fields` spread can write it straight
@@ -539,13 +674,16 @@ export interface EditableFields {
   // value it describes and cannot get out of step with it.
   categoryAutoTaggedAt?: number | null;
   tagsAutoTaggedAt?: number | null;
-  // HDD-TODO #330 — raw JSON SplitPart[] text (same convention as tags),
+  // HDD-TODO #200 — raw JSON SplitPart[] text (same convention as tags),
   // already shape-validated and stringified by the route; null = unsplit.
   // Fit against the row's total is checked here (assertSplitsFitRow).
   splits?: string | null;
-  // HDD-TODO #347 — a manual transaction's Firefly description (typed rows
+  // HDD-TODO #217 — a manual transaction's Firefly description (typed rows
   // take theirs from the type's template; editing it there is a no-op).
   description?: string | null;
+  // HDD-TODO #243 — per-row Firefly type override on a 'dynamic' type row
+  // (null = decide automatically). Checked by validateDirectionOverride.
+  direction?: 'withdrawal' | 'deposit' | 'transfer' | null;
 }
 
 export interface ManualAccountOverrideFields {
@@ -553,6 +691,15 @@ export interface ManualAccountOverrideFields {
   manualFromAccountMappingId?: number | null;
   manualToAccount?: string | null;
   manualToAccountMappingId?: number | null;
+  manualFromAccountId?: number | null;
+  manualToAccountId?: number | null;
+}
+
+// #262 — a name sent without its id is a typed (or pre-#262 client) name: the
+// stored id of an earlier pick must not ride along with it. Mutates fields.
+export function clearStalePickedIds(fields: ManualAccountOverrideFields): void {
+  if ('manualFromAccount' in fields && !('manualFromAccountId' in fields)) fields.manualFromAccountId = null;
+  if ('manualToAccount' in fields && !('manualToAccountId' in fields)) fields.manualToAccountId = null;
 }
 
 export interface ManualAccountValidationError {
@@ -560,12 +707,12 @@ export interface ManualAccountValidationError {
   message: string;
 }
 
-// HDD-TODO #193 — shared validation for the tier-0 manual-account-override
+// HDD-TODO #133 — shared validation for the tier-0 manual-account-override
 // edit fields, used by both edit.ts (pre-post) and edit-posted.ts
 // (post-post) — a single owner for this check rather than duplicating it in
 // both routes. Same mutual-exclusivity + same-bank pattern as
 // message-types/[id].ts's fromAccountMappingId/toAccountMappingId check
-// (HDD-TODO #177), computed against the *effective* post-edit value
+// (HDD-TODO #117), computed against the *effective* post-edit value
 // (existing row merged with this request's changes), not just the raw
 // incoming fields — a request that sets manualFromAccount without also
 // clearing an already-set manualFromAccountMappingId must not silently
@@ -583,6 +730,8 @@ export function validateManualAccountOverride(
     manualFromAccountMappingId: messages.manualFromAccountMappingId,
     manualToAccount: messages.manualToAccount,
     manualToAccountMappingId: messages.manualToAccountMappingId,
+    manualFromAccountId: messages.manualFromAccountId,
+    manualToAccountId: messages.manualToAccountId,
   }).from(messages).where(eq(messages.id, id)).get();
   if (!existing) return { status: 404, message: 'Message not found' };
 
@@ -597,6 +746,14 @@ export function validateManualAccountOverride(
   if (effectiveTo != null && effectiveToMappingId != null) {
     return { status: 400, message: 'manualToAccount and manualToAccountMappingId are mutually exclusive' };
   }
+  // #262 — an id names the picked account, so it needs that name beside it.
+  const effectiveFromId = 'manualFromAccountId' in fields ? (fields.manualFromAccountId ?? null) : existing.manualFromAccountId;
+  const effectiveToId = 'manualToAccountId' in fields ? (fields.manualToAccountId ?? null) : existing.manualToAccountId;
+  if (effectiveFromId != null && effectiveFrom == null) return { status: 400, message: 'manualFromAccountId needs manualFromAccount' };
+  if (effectiveToId != null && effectiveTo == null) return { status: 400, message: 'manualToAccountId needs manualToAccount' };
+  for (const pickedId of [effectiveFromId, effectiveToId]) {
+    if (pickedId != null && pickedId <= 0) return { status: 400, message: 'A Firefly account id must be a positive integer' };
+  }
   for (const mappingId of [effectiveFromMappingId, effectiveToMappingId]) {
     if (mappingId == null) continue;
     const target = db.select().from(cardAccounts).where(eq(cardAccounts.id, mappingId)).get();
@@ -604,6 +761,26 @@ export function validateManualAccountOverride(
     if (target.bankSlug !== existing.bankSlug) {
       return { status: 400, message: `Mapping ${mappingId} must belong to the same bank` };
     }
+  }
+  return null;
+}
+
+// HDD-TODO #243 — a direction override is only meaningful on a row whose
+// type is 'dynamic'. Manual transactions keep their direction from creation.
+export function validateDirectionOverride(
+  id: number,
+  value: unknown,
+  deps: { db: AppDb } = { db: defaultDb },
+): ManualAccountValidationError | null {
+  if (value !== null && !['withdrawal', 'deposit', 'transfer'].includes(value as string)) {
+    return { status: 400, message: 'direction must be one of withdrawal, deposit, transfer, or null' };
+  }
+  const row = deps.db.select({ typeDirection: messageTypes.direction })
+    .from(messages).leftJoin(messageTypes, eq(messages.typeId, messageTypes.id))
+    .where(eq(messages.id, id)).get();
+  if (!row) return { status: 404, message: 'Message not found' };
+  if (row.typeDirection !== 'dynamic') {
+    return { status: 400, message: "direction can only be set on a message whose type's direction is dynamic" };
   }
   return null;
 }
@@ -622,6 +799,7 @@ export function editMessage(
   fields: EditableFields,
   deps: { db: AppDb } = { db: defaultDb },
 ): void {
+  if (posting.has(id)) throw new MessagePostInProgressError(id); // #258: the in-flight POST would carry the old values
   const { db } = deps;
   const msg = db.select().from(messages).where(eq(messages.id, id)).get();
   if (!msg) throw new MessageNotFoundError(id);
@@ -631,7 +809,7 @@ export function editMessage(
 
   const amountChanged = 'extractedAmount' in fields && fields.extractedAmount !== msg.extractedAmount;
   const currencyChanged = 'extractedCurrency' in fields && fields.extractedCurrency !== msg.extractedCurrency;
-  // HDD-TODO #201 — an explicit computedBaseAmount in this same request
+  // HDD-TODO #141 — an explicit computedBaseAmount in this same request
   // (including an explicit null) is the caller's final word on the figure;
   // don't let the auto-clear-and-recompute below immediately stomp it.
   const baseAmountExplicit = 'computedBaseAmount' in fields;
@@ -644,9 +822,10 @@ export function editMessage(
     // this same request already set computedBaseAmount explicitly (see
     // baseAmountExplicit above).
     ...(!baseAmountExplicit && (amountChanged || currencyChanged) ? { computedBaseAmount: null } : {}),
-    ...(msg.status === 'rejected' ? { status: 'pending_review' as const } : {}),
+    // A pending_review row never carries an auto-approve rule (#256).
+    ...(msg.status === 'rejected' ? { status: 'pending_review' as const, autoApproveRuleId: null } : {}),
   };
-  // HDD-TODO #330 — throws SplitError (→ 400) before anything is saved.
+  // HDD-TODO #200 — throws SplitError (→ 400) before anything is saved.
   assertSplitsFitRow({ ...msg, ...patch }, db);
 
   db.update(messages)
@@ -660,13 +839,13 @@ export function editMessage(
 
 export interface EditPostedResult {
   status: 'approved' | 'edit_failed';
-  // HDD-TODO #359 — set on edit_failed when Firefly answered (or, 0, could not
+  // HDD-TODO #229 — set on edit_failed when Firefly answered (or, 0, could not
   // be reached); absent otherwise. Becomes the X-Firefly-Status header.
   fireflyStatus?: number;
 }
 
-// HDD-TODO #157 — corrects an already-posted ('approved' or 'edit_failed')
-// transaction. HDD-TODO #339 (owner Decision 9) adds 'auto_approved' rows
+// HDD-TODO #97 — corrects an already-posted ('approved' or 'edit_failed')
+// transaction. HDD-TODO #209 (owner Decision 9) adds 'auto_approved' rows
 // that carry a fireflyTransactionId; a successful re-push turns them into
 // 'approved' like any other, erasing the "nobody reviewed this" marker —
 // accepted by the owner. A pre-post auto_approved row is still refused.
@@ -710,7 +889,7 @@ export async function editPostedMessage(
     // re-push with the wrong figure.
     ...(amountChanged || currencyChanged ? { computedBaseAmount: null } : {}),
   };
-  // HDD-TODO #330 — throws SplitError (→ 400) before the local save.
+  // HDD-TODO #200 — throws SplitError (→ 400) before the local save.
   assertSplitsFitRow({ ...msg, ...patch }, db);
 
   db.update(messages)
@@ -778,7 +957,7 @@ export interface ApplyPostedResult {
   // outcomes that don't re-push.
   accountChanges: AccountChange[];
   error?: string;
-  // HDD-TODO #359 — Firefly's HTTP status (0 = unreachable) for a 'failed'
+  // HDD-TODO #229 — Firefly's HTTP status (0 = unreachable) for a 'failed'
   // outcome that came from Firefly.
   fireflyStatus?: number;
 }
@@ -790,23 +969,28 @@ export interface AccountChange {
 }
 
 // The source/destination names a Firefly payload sends (an omitted key is
-// null). null when there is no readable payload.
+// null), with " #<id>" when it also sends that side's id (#262), so a switch
+// between two same-named accounts counts as a change. null when there is no
+// readable payload.
 function payloadAccounts(payload: unknown): { from: string | null; to: string | null } | null {
   const tx = (payload as { transactions?: Record<string, unknown>[] } | null)?.transactions?.[0];
   if (!tx) return null;
-  const name = (v: unknown) => (typeof v === 'string' ? v : null);
-  return { from: name(tx.source_name), to: name(tx.destination_name) };
+  const label = (n: unknown, id: unknown) => {
+    const name = typeof n === 'string' ? n : null;
+    return typeof id === 'string' ? `${name ?? ''} #${id}`.trim() : name;
+  };
+  return { from: label(tx.source_name, tx.source_id), to: label(tx.destination_name, tx.destination_id) };
 }
 
-// HDD-TODO #339 Decision 10 — what a re-push would change on From/To.
+// HDD-TODO #209 Decision 10 — what a re-push would change on From/To.
 // `after` comes from buildFireflyPayloadForMessage, the builder the PUT
 // itself uses (it throws if Firefly is unconfigured — the PUT would fail
 // the same way). `before` is the stored firefly_request_payload: the last
 // request actually sent. On an edit_failed row that can be a PUT Firefly
 // rejected, so it may differ from what Firefly holds. No readable payload:
 // both sides reported with before = null.
-function accountChangesForRePush(msg: MessageRow, db: AppDb): AccountChange[] {
-  const after = payloadAccounts(buildFireflyPayloadForMessage(msg, db).payload)!;
+async function accountChangesForRePush(msg: MessageRow, db: AppDb): Promise<AccountChange[]> {
+  const after = payloadAccounts((await buildFireflyPayloadForMessage(msg, db)).payload)!;
   let before: ReturnType<typeof payloadAccounts> = null;
   try {
     before = payloadAccounts(JSON.parse(msg.fireflyRequestPayload ?? 'null'));
@@ -819,11 +1003,11 @@ function accountChangesForRePush(msg: MessageRow, db: AppDb): AccountChange[] {
     .map((side) => ({ side, before: before[side], after: after[side] }));
 }
 
-// HDD-TODO #339 — applies auto-tag rules to already-posted History rows and
+// HDD-TODO #209 — applies auto-tag rules to already-posted History rows and
 // re-pushes each changed row to its Firefly transaction. Matching and
 // never-clobber come from applyAutoTagRules (posted mode, which never
 // writes); the write goes through editPostedMessage, so the value, its
-// provenance timestamp, the re-push, edit_failed handling, the #331
+// provenance timestamp, the re-push, edit_failed handling, the #201
 // explicit-clear PUT and the SSE broadcast are exactly a manual Resync's.
 // One local UPDATE, then the PUT — same order as every edit-posted save.
 // Every id is re-evaluated here; a client's earlier dry-run is not trusted.
@@ -843,7 +1027,7 @@ export async function applyAutoTagRulesToPosted(
     const none = { id, category: null, tags: [] as string[], accountChanges: [] as AccountChange[] };
     if (!msg) { results.push({ ...none, outcome: 'not_found' }); continue; }
     if (!msg.fireflyTransactionId || msg.status === 'deleted') { results.push({ ...none, outcome: 'not_posted' }); continue; }
-    // Message-level category/tags don't post on a split row (#330). Same
+    // Message-level category/tags don't post on a split row (#200). Same
     // parse as the payload builder: a malformed stored value (anything but
     // NULL that isn't a valid split, '' included) throws SplitError there
     // and would fail the re-push, so it is reported as failed here too.
@@ -863,7 +1047,7 @@ export async function applyAutoTagRulesToPosted(
     // Computed before the write; category/tags don't affect accounts.
     let accountChanges: AccountChange[];
     try {
-      accountChanges = accountChangesForRePush(msg, db);
+      accountChanges = await accountChangesForRePush(msg, db);
     } catch (err) {
       results.push({ ...none, outcome: 'failed', error: err instanceof Error ? err.message : String(err) });
       continue;
@@ -891,7 +1075,15 @@ export async function applyAutoTagRulesToPosted(
   return results;
 }
 
-// HDD-TODO #157 — deletes an already-posted ('approved' or 'edit_failed')
+// Rows Delete / Send back to Review accept: hand-posted ('approved',
+// 'edit_failed') plus, HDD-TODO #256, a posted row an auto-approve rule
+// approved. Template auto-approved rows stay excluded (owner decision).
+function isRemovablePosted(msg: { status: string; fireflyTransactionId: string | null; autoApproveRuleId: number | null }): boolean {
+  if (msg.status === 'approved' || msg.status === 'edit_failed') return true;
+  return msg.status === 'auto_approved' && msg.autoApproveRuleId !== null && msg.fireflyTransactionId !== null;
+}
+
+// HDD-TODO #97 — deletes an already-posted ('approved' or 'edit_failed')
 // transaction from Firefly, then marks the local row 'deleted' (kept, not
 // hard-removed, so History still shows it happened — distinct from
 // 'rejected', which means never posted at all). All-or-nothing: if the
@@ -908,11 +1100,10 @@ export async function deletePostedMessage(
   const { db } = deps;
   const msg = db.select({
     id: messages.id, status: messages.status, fireflyTransactionId: messages.fireflyTransactionId,
+    autoApproveRuleId: messages.autoApproveRuleId,
   }).from(messages).where(eq(messages.id, id)).get();
   if (!msg) throw new MessageNotFoundError(id);
-  if (msg.status !== 'approved' && msg.status !== 'edit_failed') {
-    throw new MessageNotPostedError(msg.status);
-  }
+  if (!isRemovablePosted(msg)) throw new MessageNotPostedError(msg.status);
   if (!msg.fireflyTransactionId) {
     throw new Error(`Message ${id} has status '${msg.status}' but no fireflyTransactionId`);
   }
@@ -929,7 +1120,7 @@ export async function deletePostedMessage(
   broadcastMessage({ type: 'message:update', id, status: 'deleted' });
 }
 
-// HDD-TODO #157's sibling feature (prompted by the QA misclick
+// HDD-TODO #97's sibling feature (prompted by the QA misclick
 // incident on a real posted transaction — see HDD-TODO.md
 // Done entry) — sends an already-posted ('approved' or 'edit_failed')
 // transaction back to the normal review queue: deletes it from Firefly, then
@@ -948,11 +1139,10 @@ export async function sendPostedMessageToReview(
   const { db } = deps;
   const msg = db.select({
     id: messages.id, status: messages.status, fireflyTransactionId: messages.fireflyTransactionId,
+    autoApproveRuleId: messages.autoApproveRuleId,
   }).from(messages).where(eq(messages.id, id)).get();
   if (!msg) throw new MessageNotFoundError(id);
-  if (msg.status !== 'approved' && msg.status !== 'edit_failed') {
-    throw new MessageNotPostedError(msg.status);
-  }
+  if (!isRemovablePosted(msg)) throw new MessageNotPostedError(msg.status);
   if (!msg.fireflyTransactionId) {
     throw new Error(`Message ${id} has status '${msg.status}' but no fireflyTransactionId`);
   }
@@ -965,6 +1155,7 @@ export async function sendPostedMessageToReview(
   db.update(messages)
     .set({
       status: 'pending_review',
+      autoApproveRuleId: null,
       fireflyTransactionId: null,
       fireflyPostError: null,
       fireflyRequestPayload: null,
@@ -980,7 +1171,12 @@ export interface BulkApproveResult {
   sent: number;
   failed: number;
   skipped: number;
-  // HDD-TODO #359 — Firefly status of the first failed post that involved
+  // HDD-TODO #243 — the part of `skipped` that needs a direction picked
+  // (DirectionUndecidableError); the rest is missing a base amount.
+  skippedNeedsDirection: number;
+  // #258 — the part of `skipped` another path was already posting.
+  skippedInProgress: number;
+  // HDD-TODO #229 — Firefly status of the first failed post that involved
   // Firefly (401 → credentials rejected, 0 → unreachable). Absent if none.
   fireflyStatus?: number;
 }
@@ -1013,9 +1209,9 @@ export async function bulkApproveMessages(
     )
     .all();
 
-  const result: BulkApproveResult = { sent: 0, failed: 0, skipped: 0 };
+  const result: BulkApproveResult = { sent: 0, failed: 0, skipped: 0, skippedNeedsDirection: 0, skippedInProgress: 0 };
   for (const row of pending) {
-    // HDD-TODO #158 — normalize before comparing, same fix as
+    // HDD-TODO #98 — normalize before comparing, same fix as
     // assertBaseAmountResolved: an Arabic currency name that normalizes to
     // the base currency (e.g. "دينار أردني" when base is JOD) is
     // same-currency and must not be skipped as foreign just because its raw
@@ -1030,6 +1226,18 @@ export async function bulkApproveMessages(
       await approveMessage(row.id, { db });
       result.sent++;
     } catch (err) {
+      // Thrown before anything is written or posted: a skip, not a failure.
+      if (err instanceof DirectionUndecidableError) {
+        result.skipped++;
+        result.skippedNeedsDirection++;
+        continue;
+      }
+      // #258: another path is posting it right now; nothing was sent.
+      if (err instanceof MessagePostInProgressError) {
+        result.skipped++;
+        result.skippedInProgress++;
+        continue;
+      }
       result.failed++;
       if (result.fireflyStatus === undefined && err instanceof FireflyPostFailedError && err.fireflyStatus !== null) {
         result.fireflyStatus = err.fireflyStatus;
@@ -1063,40 +1271,59 @@ export async function retryFailedPosts(
   deps: { db: AppDb } = { db: defaultDb },
 ): Promise<RetryFailedPostsResult> {
   const { db } = deps;
-  const failed = db.select().from(messages).where(eq(messages.status, 'post_failed')).all();
+  const failed = db.select({ id: messages.id }).from(messages).where(eq(messages.status, 'post_failed')).all();
 
   const result: RetryFailedPostsResult = { retried: 0, stillFailed: 0 };
-  for (const row of failed) {
-    // A typeless row (other than a manual transaction) can't build a
-    // payload; attemptFireflyPost throws for it and the catch counts it.
-    let attempt: FireflyPostAttempt;
+  for (const { id } of failed) {
+    // #258: skip a row another path is posting; re-read the rest under the
+    // lock, since a row approved after the list above was read must not post
+    // again. Rows taken elsewhere count in neither total.
+    if (posting.has(id)) continue;
+    posting.add(id);
     try {
-      attempt = await attemptFireflyPost(row, db);
-    } catch {
-      result.stillFailed++;
-      continue;
-    }
-    if (attempt.ok) {
-      db.update(messages)
-        .set({
-          status: 'approved',
-          fireflyTransactionId: attempt.transactionId,
-          fireflyPostError: null,
-          fireflyRequestPayload: attempt.requestPayload,
-          fireflyResponseStatus: attempt.responseStatus,
-          fireflyResponseBody: attempt.responseBody,
-          splits: attempt.splits,
-        })
-        .where(eq(messages.id, row.id))
-        .run();
-      broadcastMessage({ type: 'message:update', id: row.id, status: 'approved' });
-      result.retried++;
-    } else {
-      db.update(messages)
-        .set(failureFields(attempt))
-        .where(eq(messages.id, row.id))
-        .run();
-      result.stillFailed++;
+      const row = db.select().from(messages).where(eq(messages.id, id)).get();
+      if (row?.status !== 'post_failed') continue;
+      // #256: a row an Auto approve entry approved is re-posted only while that
+      // entry would still approve it; otherwise it waits in Review for a human.
+      if (row.autoApproveRuleId !== null && !autoApproveRuleStillAllows(row, db)) {
+        result.stillFailed++;
+        continue;
+      }
+      // A typeless row (other than a manual transaction) can't build a
+      // payload; attemptFireflyPost throws for it and the catch counts it.
+      let attempt: FireflyPostAttempt;
+      try {
+        attempt = await attemptFireflyPost(row, db);
+      } catch {
+        result.stillFailed++;
+        continue;
+      }
+      if (attempt.ok) {
+        db.update(messages)
+          .set({
+            status: 'approved',
+            // #256: the column marks only rows the rule itself posted.
+            autoApproveRuleId: null,
+            fireflyTransactionId: attempt.transactionId,
+            fireflyPostError: null,
+            fireflyRequestPayload: attempt.requestPayload,
+            fireflyResponseStatus: attempt.responseStatus,
+            fireflyResponseBody: attempt.responseBody,
+            splits: attempt.splits,
+          })
+          .where(eq(messages.id, row.id))
+          .run();
+        broadcastMessage({ type: 'message:update', id: row.id, status: 'approved' });
+        result.retried++;
+      } else {
+        db.update(messages)
+          .set(failureFields(attempt))
+          .where(eq(messages.id, row.id))
+          .run();
+        result.stillFailed++;
+      }
+    } finally {
+      posting.delete(id);
     }
   }
   return result;
@@ -1106,6 +1333,7 @@ export function rejectMessage(
   id: number,
   deps: { db: AppDb } = { db: defaultDb },
 ): void {
+  if (posting.has(id)) throw new MessagePostInProgressError(id); // #258: the in-flight POST would carry the old values
   const { db } = deps;
   const msg = db.select({ id: messages.id, status: messages.status })
     .from(messages).where(eq(messages.id, id)).get();
@@ -1178,7 +1406,7 @@ export function deleteBank(
 ): void {
   const { db } = deps;
   const existing = db.select({ slug: banks.slug }).from(banks).where(eq(banks.slug, slug)).get();
-  // HDD-TODO #347 — the reserved manual-transaction bank is not user-managed.
+  // HDD-TODO #217 — the reserved manual-transaction bank is not user-managed.
   if (!existing || slug === MANUAL_BANK_SLUG) throw new BankNotFoundError(slug);
 
   const messageCount = db.select({ id: messages.id }).from(messages).where(eq(messages.bankSlug, slug)).all().length;
@@ -1224,7 +1452,7 @@ export function renameBank(
 ) {
   const { db } = deps;
   const existing = db.select({ slug: banks.slug }).from(banks).where(eq(banks.slug, slug)).get();
-  // HDD-TODO #347 — the reserved manual-transaction bank is not user-managed.
+  // HDD-TODO #217 — the reserved manual-transaction bank is not user-managed.
   if (!existing || slug === MANUAL_BANK_SLUG) throw new BankNotFoundError(slug);
 
   const [row] = db.update(banks).set({ displayName }).where(eq(banks.slug, slug)).returning().all();
@@ -1310,6 +1538,12 @@ export function unignoreMessage(
   broadcastMessage({ type: 'message:update', id, status: 'pending_triage' });
 }
 
+// HDD-TODO #243 — a row moved to a different type drops its dynamic-direction
+// override (it was a choice about the old type); a manual transaction keeps
+// its direction. Evaluated against the pre-UPDATE row.
+const directionAfterRetype = (typeId: number) =>
+  sql<null>`CASE WHEN ${messages.source} = 'manual_tx' OR ${messages.typeId} IS ${typeId} THEN ${messages.direction} END`;
+
 interface TriageClassifyResult {
   changed: boolean;
   status: 'pending_review' | 'auto_approved' | 'ignored' | 'pending_triage';
@@ -1328,14 +1562,17 @@ async function classifyAndApplyTriageMessage(
   types: Parameters<typeof classify>[2],
   db: AppDb,
 ): Promise<TriageClassifyResult> {
+  // A sweep's list can be stale: skip a row that has left Triage since.
+  const cur = db.select({ status: messages.status }).from(messages).where(eq(messages.id, msg.id)).get();
+  if (cur?.status !== 'pending_triage') return { changed: false, status: 'pending_triage', typeId: null };
   const result = classify(msg.smsBody, rules, types, msg.smsTs);
   if (result.outcome === 'pending_review' || result.outcome === 'auto_approved') {
     const { typeId, extracted, tokenValues } = result;
-    const status = result.outcome;
     db.update(messages)
       .set({
-        status,
+        status: result.outcome,
         typeId,
+        direction: directionAfterRetype(typeId),
         extractedAmount: extracted.amount,
         extractedCurrency: extracted.currency,
         extractedFromAccount: extracted.from_account,
@@ -1348,6 +1585,10 @@ async function classifyAndApplyTriageMessage(
       })
       .where(eq(messages.id, msg.id))
       .run();
+    // HDD-TODO #256 — same alias auto-approve check as ingest.
+    const status = result.outcome === 'pending_review' && applyAutoApproveRule(msg.id, { db })
+      ? 'auto_approved'
+      : result.outcome;
     // Auto-tag rules — before the broadcast and before the autoPostMessage below
     // (stale refetch; an auto-approved row posting to Firefly with no
     // category/tags).
@@ -1418,6 +1659,7 @@ export function rematchMessage(
   id: number,
   deps: { db: AppDb } = { db: defaultDb },
 ): RematchResult {
+  if (posting.has(id)) throw new MessagePostInProgressError(id); // #258: the in-flight POST would carry the old values
   const { db } = deps;
   const msg = db.select().from(messages).where(eq(messages.id, id)).get();
   if (!msg) throw new MessageNotFoundError(id);
@@ -1462,7 +1704,9 @@ export function rematchMessage(
   db.update(messages)
     .set({
       status: 'pending_review', // deliberately not result.outcome — see doc comment above
+      autoApproveRuleId: null,
       typeId,
+      direction: directionAfterRetype(typeId),
       extractedAmount: extracted.amount ?? null,
       extractedCurrency: extracted.currency ?? null,
       extractedFromAccount: extracted.from_account ?? null,
@@ -1494,7 +1738,7 @@ export interface DiagnoseMatchResult {
   failure?: PatternDiagnosis['failure'];
 }
 
-// HDD-TODO #176 — explains why a given type's pattern did/didn't match a
+// HDD-TODO #116 — explains why a given type's pattern did/didn't match a
 // given message's SMS body, for a diagnostic UI (not part of the review
 // pipeline itself — doesn't mutate the message or apply classify()'s
 // receivedTs/staticCurrency fallbacks, since this is about what the pattern
@@ -1558,7 +1802,7 @@ export async function rematchTriageMessage(
   return { changed: result.changed, newTypeId: result.typeId, status: result.status };
 }
 
-// HDD-TODO #160 — a manual, operator-forced classification: the operator
+// HDD-TODO #100 — a manual, operator-forced classification: the operator
 // looks at a pending_triage row's raw SMS and picks the type it really
 // belongs under, even when that type's own pattern didn't (and likely
 // still doesn't, see below) match this exact message — reevaluatePendingTriage
@@ -1602,6 +1846,7 @@ export function retriageMessage(
     .set({
       status: 'pending_review',
       typeId,
+      direction: directionAfterRetype(typeId),
       extractedAmount: extracted.amount ?? null,
       extractedCurrency: extracted.currency ?? null,
       extractedFromAccount: extracted.from_account ?? null,

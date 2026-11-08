@@ -4,7 +4,7 @@ import { db } from '../../db/index.js';
 import { settings } from '../../db/schema.js';
 import { listCategories, FireflyConnectionError, fireflyStatusHeader } from '../../lib/firefly.js';
 
-// HDD-TODO #229 — backs the Category autocomplete in the Edit-extracted-
+// HDD-TODO #160 — backs the Category autocomplete in the Edit-extracted-
 // fields popup. Same shape as firefly-accounts.ts.
 export const GET: APIRoute = async () => {
   const row = db.select().from(settings).where(eq(settings.id, 1)).get();

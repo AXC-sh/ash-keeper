@@ -1,4 +1,4 @@
-// HDD-TODO #330 — UI-only split helpers (draft <-> wire mapping, user-facing
+// HDD-TODO #200 — UI-only split helpers (draft <-> wire mapping, user-facing
 // reasons). Money math and the SplitPart contract live in src/lib/splits.ts
 // (no imports, shared with the server) — nothing here re-implements them.
 import { isPositiveDecimal, decimalPlaces, toMinorUnits, formatMinorUnits, splitRemainder, parseStoredSplits, SplitError, type SplitPart } from '../lib/splits.js';

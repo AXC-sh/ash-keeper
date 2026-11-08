@@ -6,6 +6,7 @@ import { broadcastMessage } from './sse.js';
 import { classify, type IgnoreRuleRow, type MessageTypeRow } from './classify.js';
 import { applyAutoTagRules } from './auto-tag.js';
 import { autoPostMessage } from './actions.js';
+import { applyAutoApproveRule } from './auto-approve.js';
 import { normalizeExtractedDate } from './firefly.js';
 import { isLiveDuplicate } from './dedup.js';
 
@@ -40,7 +41,7 @@ export async function ingest(
 
   // §7.1 step 2 — bank lookup (direct, not regex)
   const bank = db.select().from(banks).where(eq(banks.slug, payload.bank)).get();
-  // HDD-TODO #347 — the reserved manual-transaction bank never takes SMS.
+  // HDD-TODO #217 — the reserved manual-transaction bank never takes SMS.
   if (!bank || bank.slug === MANUAL_BANK_SLUG) {
     throw new BankNotFoundError(payload.bank);
   }
@@ -54,13 +55,13 @@ export async function ingest(
   }
 
   // Rules/types are loaded up front (read-only, independent of dedup) because
-  // a manual entry with no caller-supplied ts (HDD-TODO #53/#63) needs them
+  // a manual entry with no caller-supplied ts (HDD-TODO #52/#62) needs them
   // to attempt date extraction from the sms body before ts — and therefore
   // the dedup key, which is derived from ts — can be computed at all.
   const rules = db.select().from(ignoreRules).where(eq(ignoreRules.bankSlug, payload.bank)).all();
   const types = db.select().from(messageTypes).where(eq(messageTypes.bankSlug, payload.bank)).all();
 
-  // HDD-TODO #53/#63 — the manual-message route sends '' when the user
+  // HDD-TODO #52/#62 — the manual-message route sends '' when the user
   // didn't (can't, today) supply a real timestamp. Previously this defaulted
   // all the way to `new Date().toISOString()` at the route layer, which (a)
   // always used "now" even when the pasted SMS body itself stated the real
@@ -77,7 +78,7 @@ export async function ingest(
     ? deriveManualTs(payload.sms, rules, types)
     : payload.ts;
 
-  // §7.1 step 4 — dedup. HDD-TODO #164 — excludes 'staged' (uncommitted
+  // §7.1 step 4 — dedup. HDD-TODO #104 — excludes 'staged' (uncommitted
   // bulk-import) rows via the shared isLiveDuplicate helper (dedup.ts),
   // same predicate bulk-import.ts and import/commit.ts use — without this,
   // a live webhook message whose dedupKey collides with a not-yet-committed
@@ -111,7 +112,6 @@ export async function ingest(
 
   if (classification.outcome === 'pending_review' || classification.outcome === 'auto_approved') {
     const { typeId, extracted, tokenValues } = classification;
-    const status = classification.outcome;
     const [row] = db.insert(messages).values({
       bankSlug: payload.bank,
       smsTs: ts,
@@ -120,7 +120,7 @@ export async function ingest(
       source,
       dedupKey,
       rawPayload,
-      status,
+      status: classification.outcome,
       typeId,
       extractedAmount: extracted.amount,
       extractedCurrency: extracted.currency,
@@ -136,6 +136,11 @@ export async function ingest(
       tokenValues: Object.keys(tokenValues).length > 0 ? JSON.stringify(tokenValues) : null,
       createdAt: now,
     }).returning({ id: messages.id }).all();
+    // HDD-TODO #256 — an auto-approve rule on the row's alias promotes it
+    // before auto-tag, so it then posts exactly like a template auto-approve.
+    const status = classification.outcome === 'pending_review' && applyAutoApproveRule(row.id, { db })
+      ? 'auto_approved'
+      : classification.outcome;
     // Auto-tag rules — must stay ABOVE both the broadcast and the auto-post
     // branch below: after the broadcast, a fast client refetch can read the
     // pre-seed row; after the auto-post, an auto-approved transaction
@@ -176,7 +181,7 @@ export async function ingest(
   return { outcome: 'pending_triage', messageId: row.id };
 }
 
-// HDD-TODO #53/#63 — used only for manual entries with no caller-supplied
+// HDD-TODO #52/#62 — used only for manual entries with no caller-supplied
 // ts. Runs a *raw* classify() pass (no receivedTs arg) purely to see whether
 // the pattern itself tagged a date/time in the pasted sms — receivedTs isn't
 // passed here specifically so it can't paper over "nothing was extracted"

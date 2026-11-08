@@ -10,7 +10,7 @@ import { banks, messageTypes, cardAccounts, messages, autoTagRules, settings } f
 import { applyAutoTagRulesToPosted } from './actions.js';
 import { applyAutoTagRules } from './auto-tag.js';
 
-// HDD-TODO #339 — auto-tag rules applied to already-posted rows, re-pushed
+// HDD-TODO #209 — auto-tag rules applied to already-posted rows, re-pushed
 // through editPostedMessage. Same in-memory harness as auto-tag-seed.test.ts,
 // same fetch stub shape as actions.test.ts's editPostedMessage suite (a GET
 // of the group precedes every PUT).
@@ -67,6 +67,8 @@ describe('applyAutoTagRulesToPosted', () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+  // #262 — Firefly writes only (a GET of the accounts list or a group is a read).
+  const writes = () => fetchMock.mock.calls.filter(([, init]) => ((init as RequestInit | undefined)?.method ?? 'GET') !== 'GET');
 
   function insertMsg(over: Partial<typeof messages.$inferInsert> = {}): number {
     const [row] = db.insert(messages).values({
@@ -106,7 +108,7 @@ describe('applyAutoTagRulesToPosted', () => {
       { id: deleted, outcome: 'not_posted', category: null, tags: [], accountChanges: [] },
       { id: 999999, outcome: 'not_found', category: null, tags: [], accountChanges: [] },
     ]);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]); // #262: a GET of the accounts list is allowed
     expect(read(change).category).toBeNull();
     expect(read(change).tags).toBeNull();
     expect(read(editFailed).status).toBe('edit_failed');
@@ -119,7 +121,7 @@ describe('applyAutoTagRulesToPosted', () => {
 
     expect(result.outcome).toBe('will_change');
     expect(result.accountChanges).toEqual([{ side: 'from', before: 'Old Card', after: 'Main Card' }]);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]); // #262: a GET of the accounts list is allowed
     expect(read(id).fireflyRequestPayload).toBe(sentPayload('Old Card', 'Supermart'));
   });
 
@@ -221,7 +223,7 @@ describe('applyAutoTagRulesToPosted', () => {
     const id = insertMsg({ status: 'auto_approved' });
     const [dry] = await applyAutoTagRulesToPosted([id], true, { db });
     expect(dry.outcome).toBe('will_change');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]); // #262: a GET of the accounts list is allowed
 
     const [live] = await applyAutoTagRulesToPosted([id], false, { db });
     expect(live).toEqual({ id, outcome: 'applied', category: 'Groceries', tags: ['Reconcilable'], accountChanges: [] });

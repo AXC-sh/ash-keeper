@@ -2,6 +2,8 @@ import type { APIRoute } from 'astro';
 import {
   editPostedMessage,
   validateManualAccountOverride,
+  clearStalePickedIds,
+  validateDirectionOverride,
   MessageNotFoundError,
   MessageNotPostedError,
   type EditableFields,
@@ -13,7 +15,7 @@ import { parseSplitsInput, SplitError } from '../../../../lib/splits.js';
 // buildTransactionPayload for which of these actually feed the Firefly
 // payload; extractedCard/extractedFromAccount/extractedToAccount and
 // manualFromAccount/manualFromAccountMappingId/manualToAccount/
-// manualToAccountMappingId (HDD-TODO #193) all affect account resolution on
+// manualToAccountMappingId (HDD-TODO #133) all affect account resolution on
 // re-push (resolve-accounts.ts).
 const STRING_EDITABLE_KEYS = [
   'extractedAmount',
@@ -26,23 +28,26 @@ const STRING_EDITABLE_KEYS = [
   'manualFromAccount',
   'manualToAccount',
   'customNote',
-  // HDD-TODO #229 — Firefly category_name, plain string.
+  // HDD-TODO #160 — Firefly category_name, plain string.
   'category',
-  // HDD-TODO #347 — manual transactions only (see EditableFields).
+  // HDD-TODO #217 — manual transactions only (see EditableFields).
   'description',
 ] as const;
 
 const MAPPING_ID_EDITABLE_KEYS = [
   'manualFromAccountMappingId',
   'manualToAccountMappingId',
+  // #262 — Firefly id of a manualFrom/ToAccount picked from the live list.
+  'manualFromAccountId',
+  'manualToAccountId',
 ] as const;
 
 const MANUAL_OVERRIDE_KEYS = [
-  'manualFromAccount', 'manualFromAccountMappingId',
-  'manualToAccount', 'manualToAccountMappingId',
+  'manualFromAccount', 'manualFromAccountMappingId', 'manualFromAccountId',
+  'manualToAccount', 'manualToAccountMappingId', 'manualToAccountId',
 ] as const;
 
-// HDD-TODO #157 — corrects an already-posted transaction. Distinct from
+// HDD-TODO #97 — corrects an already-posted transaction. Distinct from
 // edit.ts, which only ever operates on pending_review/post_failed/rejected
 // rows (never touches Firefly at all) — this route saves the fields locally
 // and pushes the correction to the existing Firefly transaction via PUT.
@@ -77,7 +82,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     }
   }
 
-  // HDD-TODO #229 — same wire-to-storage stringify as edit.ts.
+  // HDD-TODO #160 — same wire-to-storage stringify as edit.ts.
   if ('tags' in body) {
     const value = body.tags;
     if (value !== null && !(Array.isArray(value) && value.every((v) => typeof v === 'string'))) {
@@ -87,9 +92,9 @@ export const POST: APIRoute = async ({ params, request }) => {
   }
 
   // Auto-tag rules — same ownership transfer as edit.ts. A posted row
-  // carries timestamps from pre-post seeding or from HDD-TODO #339's
+  // carries timestamps from pre-post seeding or from HDD-TODO #209's
   // apply-posted route, and editing the value by hand must clear them.
-  // HDD-TODO #330 — same shape check as edit.ts, but journalIds are kept:
+  // HDD-TODO #200 — same shape check as edit.ts, but journalIds are kept:
   // the client round-trips the ids it received, and editPostedMessage maps
   // them onto the PUT (a part without one becomes a new journal).
   if ('splits' in body) {
@@ -105,9 +110,18 @@ export const POST: APIRoute = async ({ params, request }) => {
   if ('category' in body) fields.categoryAutoTaggedAt = null;
   if ('tags' in body) fields.tagsAutoTaggedAt = null;
 
+  clearStalePickedIds(fields);
   if (MANUAL_OVERRIDE_KEYS.some((key) => key in fields)) {
     const validationError = validateManualAccountOverride(id, fields);
     if (validationError) return new Response(validationError.message, { status: validationError.status });
+  }
+
+  // HDD-TODO #243 — same check as edit.ts: lets an edit_failed undecidable
+  // dynamic row get a direction and re-sync.
+  if ('direction' in body) {
+    const validationError = validateDirectionOverride(id, body.direction);
+    if (validationError) return new Response(validationError.message, { status: validationError.status });
+    fields.direction = body.direction as EditableFields['direction'];
   }
 
   try {

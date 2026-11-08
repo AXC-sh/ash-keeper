@@ -39,7 +39,7 @@ describe('buildPattern — field patterns', () => {
     expect(fieldMap['currency']).toBe('currency');
   });
 
-  it('currency — unrecognized non-ISO text still escapes to a literal (fallback preserved, HDD-TODO #159)', () => {
+  it('currency — unrecognized non-ISO text still escapes to a literal (fallback preserved, HDD-TODO #99)', () => {
     const s = 'Paid in Euro today';
     const value = 'Euro';
     const start = s.indexOf(value);
@@ -54,7 +54,7 @@ describe('buildPattern — field patterns', () => {
   // behavior against the new plumbing.
   const CURRENCY_NAMES = ['دولار امريكي', 'دولار أمريكي', 'دينار أردني'];
 
-  it('currency — known currency name from the passed-in registry list (HDD-TODO #159) — message-specific text, not literal-baked', () => {
+  it('currency — known currency name from the passed-in registry list (HDD-TODO #99) — message-specific text, not literal-baked', () => {
     const s = 'A Trx using Card XXXX1234 for دينار أردني 42.500 at AMAZON';
     const value = 'دينار أردني';
     const start = s.indexOf(value);
@@ -82,7 +82,7 @@ describe('buildPattern — field patterns', () => {
     const { pattern } = buildPattern(tagged, [{ start, end: start + 'دينار أردني'.length, field: 'currency' }], CURRENCY_NAMES);
     // A different message tagged with a different registry name, same
     // shape — must still match (the same generalization the Arabic
-    // date-field alternation already provides, HDD-TODO #155).
+    // date-field alternation already provides, HDD-TODO #95).
     const other = 'A Trx using Card XXXX1234 for دولار أمريكي 42.500 at AMAZON';
     const match = new RegExp(pattern, 'u').exec(other);
     expect(match?.groups?.currency).toBe('دولار أمريكي');
@@ -202,7 +202,7 @@ describe('buildPattern — date format inference', () => {
     expect(new RegExp(pattern, 'u').test(s)).toBe(true);
   });
 
-  it('dd-<Arabic month name>-yyyy (HDD-TODO #155) — a real message\'s exact date', () => {
+  it('dd-<Arabic month name>-yyyy (HDD-TODO #95) — a real message\'s exact date', () => {
     const s = 'تم عكس حركة بتاريخ 25-تموز-2031 لبطاقتك';
     const date = '25-تموز-2031';
     const start = s.indexOf(date);

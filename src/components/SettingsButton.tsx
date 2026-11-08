@@ -3,11 +3,12 @@ import { SettingOutlined } from '@ant-design/icons';
 import { SettingsPopup, type SettingsPrefill } from './SettingsPopup.jsx';
 import { ACCOUNT_OVERRIDE_EVENT, type AccountOverrideEventDetail } from '../lib/account-override-event.js';
 import { FIREFLY_TOKEN_EVENT, type FireflyTokenEventDetail } from '../lib/firefly-auth.js';
+import { AUTO_APPROVE_EVENT, type AutoApproveEventDetail } from '../lib/auto-approve-event.js';
 import { AUTO_TAG_RULE_EVENT, type AutoTagRuleEventDetail } from '../lib/auto-tag-event.js';
 
 export function SettingsButton() {
   const [open, setOpen] = useState(false);
-  // HDD-TODO #224 — ONE slot for whichever open-and-prefill request
+  // HDD-TODO #155 — ONE slot for whichever open-and-prefill request
   // fired most recently: the From/To cells' ⇄ "override this account" icon,
   // or the Edit popup's Category/Tags ⚡. See SettingsPrefill's own comment
   // for why this is not one nullable state per source — that version shipped
@@ -39,7 +40,7 @@ export function SettingsButton() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // HDD-TODO #224 — the inward-flowing half of the account-override-event
+  // HDD-TODO #155 — the inward-flowing half of the account-override-event
   // idiom (see that file's own comment): a table cell dispatches this,
   // Settings reacts by opening (or staying open) and jumping panes.
   useEffect(() => {
@@ -63,7 +64,17 @@ export function SettingsButton() {
     return () => window.removeEventListener(AUTO_TAG_RULE_EVENT, handleAutoTagRule);
   }, []);
 
-  // HDD-TODO #359 — the toast's "Open Settings" button after a Firefly 401.
+  // HDD-TODO #256 — Review's "Always approve this payee" icon; same one-slot prefill.
+  useEffect(() => {
+    function handleAutoApprove(e: Event) {
+      setPrefill({ kind: 'auto-approve', detail: (e as CustomEvent<AutoApproveEventDetail>).detail });
+      setOpen(true);
+    }
+    window.addEventListener(AUTO_APPROVE_EVENT, handleAutoApprove);
+    return () => window.removeEventListener(AUTO_APPROVE_EVENT, handleAutoApprove);
+  }, []);
+
+  // HDD-TODO #229 — the toast's "Open Settings" button after a Firefly 401.
   // Unlike the table-cell sources, the toast (z-index 2000) stays clickable
   // above an already-open Settings, so this one CAN arrive while mounted:
   // the key on <SettingsPopup> below remounts it on the new token so the
@@ -98,7 +109,7 @@ export function SettingsButton() {
         onMouseOver={(e: MouseEvent) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--color-text)'; }}
         onMouseOut={(e: MouseEvent) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--color-muted)'; }}
       >
-        {/* Item #33 — reuses the same SettingOutlined icon as the per-bank
+        {/* Item #32 — reuses the same SettingOutlined icon as the per-bank
             card-mapping gear in SettingsPopup's Banks pane, instead of the
             unicode "⚙" glyph, for a consistent icon vocabulary. */}
         <SettingOutlined />

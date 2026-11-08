@@ -19,11 +19,11 @@ interface Props {
   // number is correct from first paint, no placeholder-then-real flash.
   heading?: string;
   count?: number;
-  // HDD-TODO #207 — number of chips MobileFilterChips will render for this
+  // HDD-TODO #147 — number of chips MobileFilterChips will render for this
   // table once mounted (Review/History: 6, Triage/Ignored: 2) — see each
   // table's own MOBILE_FILTERS array, single source of truth this mirrors
   // only for sizing, not for content. Omit/0 renders no chip placeholder
-  // row at all (this component's own pre-#203 behavior).
+  // row at all (this component's own pre-#143 behavior).
   chips?: number;
 }
 const { rows = 4, heading, count, chips = 0 } = Astro.props;
@@ -43,7 +43,7 @@ const CHIP_SKELETON_WIDTHS = [64, 52, 96, 88, 72, 60];
     </div>
   )}
   {chips > 0 && (
-    // Mirrors MobileFilterChips.tsx's own chip row sizing (#206: 20px
+    // Mirrors MobileFilterChips.tsx's own chip row sizing (#146: 20px
     // marginBottom, 12px paddingBottom) so mounting the real chip row
     // doesn't shift the card list below it.
     <div class="ak-skeleton-chips" style="gap:8px;margin-bottom:20px;padding-bottom:12px;">

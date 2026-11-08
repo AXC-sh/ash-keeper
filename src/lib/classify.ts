@@ -15,7 +15,7 @@ export interface MessageTypeRow {
 export interface ExtractedFields {
   amount?: string;
   currency?: string;
-  // Renamed from account/merchant (HDD-TODO #37) — from_account
+  // Renamed from account/merchant (HDD-TODO #36) — from_account
   // always resolves the source side, to_account always resolves the
   // destination side (see resolve-accounts.ts). field_map's target-key
   // vocabulary changed to match; capture-group names inside stored regex
@@ -57,7 +57,7 @@ const KNOWN_FIELDS = new Set([
 // Projects a match's named capture groups onto Ashkeeper's extracted-field
 // vocabulary via the type's field_map ({ captureGroupName: fieldName |
 // null }). Shared between classify() (fresh ingest/rematch) and the
-// HDD-TODO #176 diagnose-match path (actions.ts) — the same projection,
+// HDD-TODO #116 diagnose-match path (actions.ts) — the same projection,
 // just without classify()'s receivedTs/staticCurrency fallbacks layered on
 // top, since diagnosis is about what the pattern itself captured.
 export function projectFields(
@@ -142,7 +142,7 @@ export function classify(
     if (!extracted.currency && type.staticCurrency) {
       extracted.currency = type.staticCurrency;
     }
-    // HDD-TODO #335 — same fallback-not-override rule: a tagged amount wins.
+    // HDD-TODO #205 — same fallback-not-override rule: a tagged amount wins.
     if (!extracted.amount && type.staticAmount) extracted.amount = type.staticAmount;
 
     const outcome = type.autoApprove ? 'auto_approved' : ('pending_review' as const);
@@ -152,7 +152,7 @@ export function classify(
   return { outcome: 'pending_triage' };
 }
 
-// HDD-TODO #176 — explains WHY a type's pattern did or didn't match a given
+// HDD-TODO #116 — explains WHY a type's pattern did or didn't match a given
 // SMS body, for a diagnostic UI. matchedPrefix is the sms substring
 // successfully consumed by the segments before the one that broke the
 // match; segmentLabel is the literal text verbatim for a literal segment,

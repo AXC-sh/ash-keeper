@@ -30,7 +30,7 @@ interface ManualIngestResult {
 // mounted from any page without the caller pre-loading that state.
 export function ManualMessageDialog({ onClose }: { onClose: () => void }) {
   const isMobile = useIsMobile();
-  const swipeScopeClass = useSwipeToClose(isMobile, onClose); // HDD-TODO #50 — mounted only while open
+  const swipeScopeClass = useSwipeToClose(isMobile, onClose); // HDD-TODO #49 — mounted only while open
   const [banks, setBanks] = useState<Bank[]>([]);
   const [types, setTypes] = useState<MessageType[]>([]);
   const [bankSlug, setBankSlug] = useState('');

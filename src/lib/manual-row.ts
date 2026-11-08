@@ -1,4 +1,4 @@
-// HDD-TODO #347 — client-safe helpers for manual-transaction rows. The
+// HDD-TODO #217 — client-safe helpers for manual-transaction rows. The
 // constant mirrors MANUAL_BANK_SLUG in src/db/schema.ts; a client component
 // must not import schema.ts (it pulls drizzle/better-sqlite3 into the
 // bundle), same reasoning as tags.ts's parseTags move.

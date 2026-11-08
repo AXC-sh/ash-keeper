@@ -32,21 +32,26 @@ import { SplitEditor, EditDialogFooter, SwapRegion } from './SplitEditor.jsx';
 import { checkDraftSplit, seedSplit, splitsPayload, draftSplitsFromJson, type DraftSplitPart } from './split-amounts.js';
 import { DiagnoseMatchModal } from './DiagnoseMatchModal.jsx';
 import { AddMessageButton } from './AddMessageButton.jsx';
+import { DirectionSuffix, DirectionSelect, needsDirectionPick, editDirectionFor, type EditDirection } from './DirectionSuffix.js';
 import { typeColumnLabel, isManualTxRow } from '../lib/manual-row.js';
 import { StatusCountBadge } from './StatusCountBadge.jsx';
 import { MobileCardList } from './MobileCardList.jsx';
 import { useIsMobile } from './useIsMobile.js';
 import { useSwipeToClose } from './useSwipeToClose.js';
 import { useFireflyAccountLookup } from './useFireflyAccountLookup.js';
-import { useFireflyCategories, useFireflyTags } from './useFireflyCategoriesAndTags.js';
+import { useFireflyCategories, useFireflyTags, rememberFireflyCategoryAndTags } from './useFireflyCategoriesAndTags.js';
 import { AccountCell } from './AccountCell.jsx';
 import { requestAccountOverride } from '../lib/account-override-event.js';
+import { requestAutoApprove } from '../lib/auto-approve-event.js';
+import { TrailLine, type TrailAlias, type TrailRow } from './TrailLine.jsx';
+import { useAutoApproveAliasIds } from './useAutoApproveAliasIds.js';
 import { useColumnWidths } from './useColumnWidths.js';
 import { ResizableHeaderCell, withColumnResize } from './ColumnResize.jsx';
 import {
   requestAutoTagRule, autoTagRuleDisabledReason, autoTagDetailFromRow, fetchAutoTagRuleSource,
 } from '../lib/auto-tag-event.js';
 import { FireflyAccountSelect, type AccountFieldValue } from './FireflyAccountSelect.js';
+import { createStagedAccounts, pickedAccountId, idString, editSideRefusal } from './staged-accounts.js';
 import { useRemoveSkeleton } from './useRemoveSkeleton.js';
 import { useJumpToRow, MOBILE_HIGHLIGHT_STYLE } from './useJumpToRow.js';
 import { computeSelectableIds, computeSelectionState, toggleSelectAll as computeToggleSelectAll } from '../lib/selection.js';
@@ -57,7 +62,7 @@ import {
 } from './TableFilters.jsx';
 import { useMobileFilterChips, type MobileFilterDef } from './MobileFilterChips.jsx';
 
-// HDD-TODO #203 — mobile filter chips, one per filterable column. Order
+// HDD-TODO #143 — mobile filter chips, one per filterable column. Order
 // here is the chip order on screen. Each `key` matches a column key defined
 // below; From/To are skipped automatically when those columns aren't
 // rendered for the current dataset (see showFrom/showTo).
@@ -70,7 +75,7 @@ const MOBILE_FILTERS: MobileFilterDef[] = [
   { key: 'status', label: 'Status' },
 ];
 
-// HDD-TODO #61/#62 — extractedDate/extractedTime edit fields render as
+// HDD-TODO #60/#61 — extractedDate/extractedTime edit fields render as
 // antd DatePicker/TimePicker instead of plain Input; dayjs's strict
 // multi-format parse (`dayjs(value, formats, true)`) needs this plugin
 // extended before use, or it silently misparses instead of throwing.
@@ -95,19 +100,37 @@ interface Message {
   // straight through to SmsBodyModal (which parses it) rather than parsed
   // here; ReviewTable itself never reads individual token values.
   tokenValues: string | null;
-  // HDD-TODO #193 — a manual From/To override picked in the Edit form,
+  // HDD-TODO #133 — a manual From/To override picked in the Edit form,
   // decoupled from the raw extractedFromAccount/extractedToAccount above
   // (which keep their existing meaning — raw lookup keys, still used for
   // search/SmsBodyModal diagnostics). Mutually exclusive within each pair,
-  // same shape as messageTypes' fromAccount/fromAccountMappingId (#177).
+  // same shape as messageTypes' fromAccount/fromAccountMappingId (#117).
   manualFromAccount: string | null;
   manualFromAccountMappingId: number | null;
   manualToAccount: string | null;
   manualToAccountMappingId: number | null;
+  // #262 — Firefly id of a manualFrom/ToAccount picked from the live list.
+  manualFromAccountId?: number | null;
+  manualToAccountId?: number | null;
   typeId: number | null;
   typeName: string | null;
+  // HDD-TODO #243
+  typeDirection?: string | null;
+  direction?: string | null;
+  decidedDirection?: 'withdrawal' | 'deposit' | 'transfer' | null;
+  directionSource?: 'template' | 'dynamic' | 'override';
+  directionUnknown?: boolean;
+  // HDD-TODO #256
+  aliasedFrom?: TrailAlias | null;
+  aliasedTo?: TrailAlias | null;
+  autoTagged?: boolean;
+  autoApproveRule?: TrailRow['autoApproveRule'];
+  autoTagRule?: TrailRow['autoTagRule'];
   resolvedFrom: string | null;
   resolvedTo: string | null;
+  // #262 — the Firefly id that side posts by, when known (attachResolvedFrom/To).
+  resolvedFromId?: number | null;
+  resolvedToId?: number | null;
   // the tier-0-EXCLUDED twins of the two above, attached by the
   // same attachResolvedFrom/attachResolvedTo pass. They differ from
   // resolvedFrom/resolvedTo on exactly the rows carrying a per-message
@@ -120,32 +143,31 @@ interface Message {
   rawPayload: string | null;
   fireflyPostError: string | null;
   computedBaseAmount: string | null;
-  fireflyRequestPayload: string | null;
+  hasFireflyRequest: boolean;
   fireflyResponseStatus: number | null;
-  fireflyResponseBody: string | null;
   // Free-text note posted to Firefly's own `notes` field on the
   // transaction — parallel backend task adds the DB column and payload
   // wiring; this is the pure client-side type addition.
   customNote: string | null;
-  // HDD-TODO #347 — Firefly description; only editable on manual_tx rows.
+  // HDD-TODO #217 — Firefly description; only editable on manual_tx rows.
   description: string | null;
-  // HDD-TODO #229 — Firefly category_name, plain string.
+  // HDD-TODO #160 — Firefly category_name, plain string.
   category: string | null;
-  // HDD-TODO #229 — raw JSON text (same convention as tokenValues), parsed
+  // HDD-TODO #160 — raw JSON text (same convention as tokenValues), parsed
   // only at the point of use (draftFromMessage below).
   tags: string | null;
-  // HDD-TODO #330 — raw JSON SplitPart[] (length >= 2) or null; same raw-text convention as tags.
+  // HDD-TODO #200 — raw JSON SplitPart[] (length >= 2) or null; same raw-text convention as tags.
   splits?: string | null;
 }
 
 function hasApiCallData(msg: Message): boolean {
-  return msg.fireflyRequestPayload !== null || msg.fireflyPostError !== null;
+  return msg.hasFireflyRequest || msg.fireflyPostError !== null;
 }
 
 interface Props {
   initialMessages: Message[];
   preferredCurrency: string;
-  // HDD-TODO #158 UI follow-up — the rawText → isoCode currency-overrides
+  // HDD-TODO #98 UI follow-up — the rawText → isoCode currency-overrides
   // registry (Settings), needed so the same normalization the backend
   // already applies (actions.ts's assertBaseAmountResolved) also decides
   // "is this row foreign" here, instead of comparing the raw extracted
@@ -155,7 +177,7 @@ interface Props {
   fireflyUrl?: string;
 }
 
-// HDD-TODO #158 UI follow-up — normalizes before comparing, so a raw
+// HDD-TODO #98 UI follow-up — normalizes before comparing, so a raw
 // extracted string that maps (via the overrides registry) to the same ISO
 // code as the base currency isn't wrongly treated as foreign. Falls back to
 // the raw text when unrecognized, mirroring assertBaseAmountResolved's
@@ -174,22 +196,22 @@ interface EditDraft {
   extractedAmount: string;
   extractedCurrency: string;
   extractedCard: string;
-  // HDD-TODO #193 — a manual override, not the raw extracted text (see
+  // HDD-TODO #133 — a manual override, not the raw extracted text (see
   // Message interface's manualFromAccount* comment above).
   manualFrom: AccountFieldValue | null;
   manualTo: AccountFieldValue | null;
   extractedDate: string;
   extractedTime: string;
-  // HDD-TODO #201 — the §7.7 converted (base-currency) amount, only shown/
+  // HDD-TODO #141 — the §7.7 converted (base-currency) amount, only shown/
   // editable when the row's currency is foreign (see editFieldKeys' filter
   // below). Only actually sent to the API when baseAmountTouched — see
   // saveEdit's comment for why blindly resending it on every save would be
   // wrong.
   computedBaseAmount: string;
   customNote: string;
-  description: string; // HDD-TODO #347 — manual_tx rows only
+  description: string; // HDD-TODO #217 — manual_tx rows only
   category: string;
-  // HDD-TODO #229 — a real array in the draft (unlike Message.tags, which
+  // HDD-TODO #160 — a real array in the draft (unlike Message.tags, which
   // stays raw JSON text) — draftFromMessage/saveEdit are the two points
   // that convert between the two.
   tags: string[];
@@ -235,12 +257,12 @@ function draftFromMessage(msg: Message): EditDraft {
     extractedCard: msg.extractedCard ?? '',
     manualFrom: msg.manualFromAccountMappingId != null
       ? { kind: 'mapping', mappingId: msg.manualFromAccountMappingId }
-      : msg.manualFromAccount ? { kind: 'firefly', name: msg.manualFromAccount }
-      : msg.resolvedFrom ? { kind: 'firefly', name: msg.resolvedFrom } : null,
+      : msg.manualFromAccount ? { kind: 'firefly', name: msg.manualFromAccount, id: idString(msg.manualFromAccountId) }
+      : msg.resolvedFrom ? { kind: 'firefly', name: msg.resolvedFrom, id: idString(msg.resolvedFromId) } : null,
     manualTo: msg.manualToAccountMappingId != null
       ? { kind: 'mapping', mappingId: msg.manualToAccountMappingId }
-      : msg.manualToAccount ? { kind: 'firefly', name: msg.manualToAccount }
-      : msg.resolvedTo ? { kind: 'firefly', name: msg.resolvedTo } : null,
+      : msg.manualToAccount ? { kind: 'firefly', name: msg.manualToAccount, id: idString(msg.manualToAccountId) }
+      : msg.resolvedTo ? { kind: 'firefly', name: msg.resolvedTo, id: idString(msg.resolvedToId) } : null,
     extractedDate: msg.extractedDate ?? '',
     extractedTime: msg.extractedTime ?? '',
     computedBaseAmount: msg.computedBaseAmount ?? '',
@@ -251,7 +273,7 @@ function draftFromMessage(msg: Message): EditDraft {
   };
 }
 
-// HDD-TODO #61 — same date formats firefly.ts's normalizeExtractedDate()
+// HDD-TODO #60 — same date formats firefly.ts's normalizeExtractedDate()
 // recognizes (kept in sync manually — that function returns a normalized
 // output string, not a dayjs parse-format list, so it can't be imported
 // and reused directly here). Strict multi-format parse: an unrecognized
@@ -266,7 +288,7 @@ function parseExtractedDate(value: string): Dayjs | null {
   return parsed.isValid() ? parsed : null;
 }
 
-// HDD-TODO #62 — extractedTime is always a bare 24-hour HH:MM (see
+// HDD-TODO #61 — extractedTime is always a bare 24-hour HH:MM (see
 // firefly.ts's hasValidTime check, /^\d{2}:\d{2}$/) — no format variance
 // to handle here, unlike the date field.
 function parseExtractedTime(value: string): Dayjs | null {
@@ -277,6 +299,7 @@ function parseExtractedTime(value: string): Dayjs | null {
 
 export function ReviewTable({ initialMessages, preferredCurrency, currencyOverrides: initialCurrencyOverrides, fireflyUrl }: Props) {
   const [rows, setRows] = useState<Message[]>(initialMessages);
+  const aliasIdsWithRule = useAutoApproveAliasIds();
   // Currency-overrides inline mapper — Props.currencyOverrides is server-
   // computed, static per page load (review.astro's loadCurrencyOverrides).
   // Converted to state so a successful POST from the Amount cell's override
@@ -298,7 +321,10 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   const [editTarget, setEditTarget] = useState<Message | null>(null);
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
   const [editSaving, setEditSaving] = useState(false);
-  // HDD-TODO #330 — null = not split. Kept apart from editDraft so the draft's
+  // HDD-TODO #243 — 'auto' = null on the wire; only shown/sent for dynamic templates.
+  const [editDirection, setEditDirection] = useState<EditDirection>('auto');
+  const editIsDynamic = editTarget != null && (editTarget.typeDirection === 'dynamic' || editTarget.directionSource === 'override');
+  // HDD-TODO #200 — null = not split. Kept apart from editDraft so the draft's
   // all-strings key loops (save body, EDIT_FIELD_LABEL) stay untouched.
   const [editSplits, setEditSplits] = useState<DraftSplitPart[] | null>(null);
   // HDD-TODO — which field the edit Drawer/Modal should focus once its open
@@ -307,7 +333,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // (rc-component/util's useLockFocus.syncFocus falls back to the first
   // focusable descendant, i.e. Amount) untouched for every other entry point.
   const [editFocusField, setEditFocusField] = useState<'manualFrom' | 'manualTo' | 'category' | 'tags' | null>(null);
-  // HDD-TODO #320 — gates category/tags' declarative `open` prop (below)
+  // HDD-TODO #190 — gates category/tags' declarative `open` prop (below)
   // so it can only ever flip true AFTER the Modal/Drawer's own open
   // transition has fully settled (set from `afterOpenChange(true)`, same
   // callback the manualFrom/manualTo .click() already uses). Reset to
@@ -367,7 +393,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // (see draftFromMessage's resolvedFrom/resolvedTo fallback comment).
   const [manualFromTouched, setManualFromTouched] = useState(false);
   const [manualToTouched, setManualToTouched] = useState(false);
-  // HDD-TODO #201 — same touched-flag pattern as manualFrom/manualTo (#196):
+  // HDD-TODO #141 — same touched-flag pattern as manualFrom/manualTo (#136):
   // distinguishes a genuine edit to the converted-amount field from the
   // display-only seed draftFromMessage fills in from the row's existing
   // computedBaseAmount, so saving an unrelated field (Date, say) doesn't
@@ -378,7 +404,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   const [rematchingId, setRematchingId] = useState<number | null>(null);
   // Chat-originated — ignore this row's message *type* directly from the
   // Review row's ⋮ menu, no trip to Settings → Banks required. Same
-  // `PUT /api/message-types/[id] {ignored}` endpoint #227 already wired up
+  // `PUT /api/message-types/[id] {ignored}` endpoint #158 already wired up
   // for the Settings ⋮ menu — this is just a second, faster entry point to
   // the identical toggle, not a new mechanism.
   const [togglingIgnoreTypeId, setTogglingIgnoreTypeId] = useState<number | null>(null);
@@ -399,17 +425,17 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   const headingRef = useRef<HTMLDivElement>(null);
   const stickyOffset = useStickyOffset(headingRef);
   const closeEditDrawer = useCallback(() => { setEditTarget(null); setEditDraft(null); setEditFocusField(null); }, []);
-  const swipeScopeClass = useSwipeToClose(isMobile && editTarget !== null, closeEditDrawer); // HDD-TODO #50
-  const accountTypeLookup = useFireflyAccountLookup();
-  // HDD-TODO #229 — backs the Category/Tags fields in the Edit-extracted-
+  const swipeScopeClass = useSwipeToClose(isMobile && editTarget !== null, closeEditDrawer); // HDD-TODO #49
+  const { lookup: accountTypeLookup, ready: accountLookupReady } = useFireflyAccountLookup();
+  // HDD-TODO #160 — backs the Category/Tags fields in the Edit-extracted-
   // fields popup below.
   const fireflyCategories = useFireflyCategories();
   const fireflyTags = useFireflyTags();
   useRemoveSkeleton();
   const cellPaddingPx = useRowSpacingPx();
   const fontSizePx = useFontSizePx();
-  // #205 — buildAmoledTheme() was called fresh on every render (same
-  // uncached-object antd-cssinjs cost as #204's FireflyAccountSelect fix).
+  // #145 — buildAmoledTheme() was called fresh on every render (same
+  // uncached-object antd-cssinjs cost as #144's FireflyAccountSelect fix).
   const theme = useMemo(() => buildAmoledTheme(cellPaddingPx, fontSizePx), [cellPaddingPx, fontSizePx]);
   // HDD-TODO #23 — persisted per-column widths, desktop only (see
   // desktopColumns below; `columns` itself stays unwrapped for
@@ -417,7 +443,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // onHeaderCell or cares about a resized width).
   const {
     widths: columnWidths, setWidth: setColumnWidth, resetWidth: resetColumnWidth,
-    // HDD-TODO #326 — the table-layout: auto -> fixed switchover, and
+    // HDD-TODO #196 — the table-layout: auto -> fixed switchover, and
     // double-click-to-reset's switched-table variant (restores one column
     // to its switchover-measured width).
     seedWidths: seedColumnWidths, resetToDefaultWidth: resetColumnToDefaultWidth,
@@ -426,18 +452,19 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   const [modal, modalContextHolder] = Modal.useModal();
   const { highlightedId } = useJumpToRow();
 
-  // HDD-TODO #330 — Save stays blocked while a split's parts don't validate.
+  // HDD-TODO #200 — Save stays blocked while a split's parts don't validate.
   const editSplitBlocked = editSplits !== null && !checkDraftSplit(editDraft?.extractedAmount ?? '', editSplits).ok;
 
   function openEdit(msg: Message, focusField: 'manualFrom' | 'manualTo' | 'category' | 'tags' | null = null) {
     setEditTarget(msg);
     setEditDraft(draftFromMessage(msg));
+    setEditDirection(editDirectionFor(msg));
     setEditSplits(draftSplitsFromJson(msg.splits));
     setManualFromTouched(false);
     setManualToTouched(false);
     setBaseAmountTouched(false);
     setEditFocusField(focusField);
-    setEditFocusFieldReady(false); // HDD-TODO #320 — see its own declaration comment
+    setEditFocusFieldReady(false); // HDD-TODO #190 — see its own declaration comment
   }
 
   // category/tags focus — decoupled from the Modal/Drawer's own
@@ -457,7 +484,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // firing only on a genuine close (the user selects something, clicks
   // away, or presses Escape) — the dropdown now stays open exactly as
   // long as a normal Select would once a user has it open.
-  // HDD-TODO #320 — also gated on editFocusFieldReady now (previously
+  // HDD-TODO #190 — also gated on editFocusFieldReady now (previously
   // just editFocusField): the 350ms delay exists to win the keyboard-
   // focus race against the Modal's own focus trap, not to wait for the
   // dropdown to be open — but firing before editFocusFieldReady is true
@@ -483,9 +510,13 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
     if (editSplitBlocked) return false;
     setEditSaving(true);
     try {
+      // #259 — accounts staged in the From/To pickers are created in Firefly
+      // first; a failed create stops here with the draft intact.
+      const staged = await createStagedAccounts([editDraft.manualFrom, editDraft.manualTo]);
+      if (!staged) return false;
       // manualFrom/manualTo are AccountFieldValue|null, not plain trimmed
       // strings — split into the 4 flat columns the API expects (same
-      // splitting pattern #177 used for messageTypes' fromAccount fields).
+      // splitting pattern #117 used for messageTypes' fromAccount fields).
       // Only actually sent as an override if the field was touched this
       // session or a real override already existed — otherwise editDraft's
       // resolvedFrom/resolvedTo display seed (see draftFromMessage) would
@@ -496,11 +527,13 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       const sendFrom = manualFromTouched || hadFromOverride;
       const sendTo = manualToTouched || hadToOverride;
       const body: Record<string, unknown> = {
-        manualFromAccount: sendFrom && editDraft.manualFrom?.kind === 'firefly' ? editDraft.manualFrom.name : null,
+        manualFromAccount: sendFrom && editDraft.manualFrom?.kind === 'firefly' ? staged.rename(editDraft.manualFrom.name) : null,
         manualFromAccountMappingId: sendFrom && editDraft.manualFrom?.kind === 'mapping' ? editDraft.manualFrom.mappingId : null,
-        manualToAccount: sendTo && editDraft.manualTo?.kind === 'firefly' ? editDraft.manualTo.name : null,
+        manualFromAccountId: sendFrom ? pickedAccountId(editDraft.manualFrom, staged) : null,
+        manualToAccount: sendTo && editDraft.manualTo?.kind === 'firefly' ? staged.rename(editDraft.manualTo.name) : null,
         manualToAccountMappingId: sendTo && editDraft.manualTo?.kind === 'mapping' ? editDraft.manualTo.mappingId : null,
-        // HDD-TODO #229 — the real array; edit.ts stringifies it at the
+        manualToAccountId: sendTo ? pickedAccountId(editDraft.manualTo, staged) : null,
+        // HDD-TODO #160 — the real array; edit.ts stringifies it at the
         // route boundary, same convention as the rest of this feature.
         tags: editDraft.tags,
       };
@@ -509,17 +542,18 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
         if (key === 'description') continue; // sent below, manual rows only
         body[key] = editDraft[key].trim() || null;
       }
-      // HDD-TODO #347 — a manual transaction's description is required; never blank it.
+      // HDD-TODO #217 — a manual transaction's description is required; never blank it.
       if (isManualTxRow(editTarget) && editDraft.description.trim()) body.description = editDraft.description.trim();
-      // HDD-TODO #201 — only sent when the user actually edited the
+      // HDD-TODO #141 — only sent when the user actually edited the
       // converted-amount field this session (see baseAmountTouched's own
       // comment). Omitting the key entirely when untouched — rather than
       // resending editDraft's unchanged seed value — is what lets
       // editMessage's existing amount/currency-changed auto-clear-and-
       // recompute keep working normally for every edit that doesn't touch
       // this field.
-      // HDD-TODO #330 — array to split/keep split, null to unsplit.
+      // HDD-TODO #200 — array to split/keep split, null to unsplit.
       body.splits = editSplits ? splitsPayload(editSplits) : null;
+      if (editIsDynamic) body.direction = editDirection === 'auto' ? null : editDirection;
       if (baseAmountTouched) {
         body.computedBaseAmount = editDraft.computedBaseAmount.trim() || null;
       }
@@ -529,9 +563,12 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
         body: JSON.stringify(body),
       });
       if (!res.ok) {
-        void notify.error(`Edit failed: ${await res.text()}`);
+        void notify.error(staged.created
+          ? `Account created in Firefly; the transaction wasn't saved: ${await res.text()}`
+          : `Edit failed: ${await res.text()}`);
         return false;
       }
+      rememberFireflyCategoryAndTags(editDraft.category, editDraft.tags);
       setEditTarget(null);
       setEditDraft(null);
       setEditFocusField(null);
@@ -567,7 +604,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
 
   // Same confirm copy/shape as SettingsPopup's handleToggleIgnored — one
   // fact (what the toggle does), two entry points. This row's own message
-  // isn't touched (#227 precedent: only future pending_triage messages are
+  // isn't touched (#158 precedent: only future pending_triage messages are
   // affected), so no local refresh() beyond the type list is needed here.
   function ignoreType(msg: Message) {
     if (msg.typeId == null) return;
@@ -601,7 +638,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
     // Mirrors review.astro's initial query (pending_review OR post_failed) —
     // the single-status endpoint was dropping post_failed rows on every
     // client-side refresh, pre-existing bug surfaced while testing Phase 9.
-    // #211 — try/catch around the fetch() calls themselves, not just the
+    // #151 — try/catch around the fetch() calls themselves, not just the
     // res.ok check below: a network-level failure (dropped connection,
     // dev-server HMR reload mid-request, backgrounded-tab throttling)
     // makes fetch() reject outright, which would otherwise throw uncaught
@@ -634,7 +671,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       setSelectedRowKeys(keys => keys.filter(id => stillPending.has(id)));
       return nextRows;
     }
-    // #211 — previously swallowed silently: the table just kept showing
+    // #151 — previously swallowed silently: the table just kept showing
     // whatever it last had, no error, no indication a refresh failed.
     void notify.error(
       `Failed to load review queue (${!reviewRes.ok ? reviewRes.status : failedRes.status}) — showing last known data.`,
@@ -705,9 +742,12 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
         void notify.error(`Bulk send failed: ${await res.text()}`);
         return;
       }
-      const { sent, failed, skipped } = await res.json();
+      const { sent, failed, skipped, skippedNeedsDirection = 0, skippedInProgress = 0 } = await res.json();
       const parts = [`${sent} sent`, `${failed} failed`];
-      if (skipped > 0) parts.push(`${skipped} skipped (missing base amount)`);
+      const missingBase = skipped - skippedNeedsDirection - skippedInProgress;
+      if (missingBase > 0) parts.push(`${missingBase} skipped (missing base amount)`);
+      if (skippedNeedsDirection > 0) parts.push(`${skippedNeedsDirection} skipped (need a direction, pick it in Edit)`);
+      if (skippedInProgress > 0) parts.push(`${skippedInProgress} skipped (already being posted)`);
       // X-Firefly-Status is set on the 200 when any post failed.
       void notify.info(parts.join(', '), withFireflyAuthAction(res));
       setSelectedRowKeys([]);
@@ -736,7 +776,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // per-row (different messages have different field values), there's no
   // sensible single form for editing several at once.
   async function rematchSelected() {
-    // HDD-TODO #347 — manual transactions never went through the parser.
+    // HDD-TODO #217 — manual transactions never went through the parser.
     const manualIds = new Set(pending.filter(isManualTxRow).map((m) => m.id));
     const ids = selectedRowKeys.filter((id) => !manualIds.has(Number(id)));
     if (ids.length === 0) return;
@@ -799,12 +839,12 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // Filter options built from what's actually present, not a hardcoded bank
   // list — stays correct as banks are added/removed in Settings. Filter must
   // match what the column renders (typeName, falling back to bankSlug) —
-  // see HDD-TODO #156.
+  // see HDD-TODO #96.
   const typeFilters = [...new Set(pending.map(typeColumnLabel))]
     .sort()
     .map((label) => ({ text: label, value: label }));
 
-  // HDD-TODO #237 follow-up — options for Amount's Category/Tags filter
+  // HDD-TODO #168 follow-up — options for Amount's Category/Tags filter
   // section, same "built from what's actually present" precedent as
   // typeFilters just above.
   const categoryFilterOptions = [...new Set(pending.map((m) => m.category).filter((c): c is string => !!c))].sort();
@@ -816,14 +856,14 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // memoization needed) so a column appears/disappears as rows refresh via
   // SSE without any persisted preference to get out of sync.
   //
-  // #3/#42 follow-up: `rows.some(...)` over an empty array is always
+  // #3/#41 follow-up: `rows.some(...)` over an empty array is always
   // `false`, so an empty Review queue silently dropped both columns
   // entirely instead of showing them (empty) in their normal fill-column
   // role — the `rows.length === 0` clause forces both back on for that
   // case specifically, without touching the original "hide when loaded
   // rows genuinely carry no From/To data" behavior for the non-empty case.
   const showFrom = rows.length === 0 || rows.some((r) => !!r.resolvedFrom);
-  // HDD-TODO #37 — extractedFromAccount is source-side only (never a "To"
+  // HDD-TODO #36 — extractedFromAccount is source-side only (never a "To"
   // fallback candidate, see resolve-accounts.ts), so only extractedToAccount
   // is checked here alongside resolvedTo.
   const showTo = rows.length === 0
@@ -833,7 +873,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // that matters); when neither is present for the currently loaded rows,
   // a blank spacer column takes over that role instead. Same pattern as
   // HistoryTable.tsx's identical needsSpacer.
-  // HDD-TODO #47 — `width` staying unset here is still correct (fill
+  // HDD-TODO #46 — `width` staying unset here is still correct (fill
   // behavior preserved), but the rendered value itself is now capped at a
   // fixed px ceiling inside AccountCell.tsx, not left to grow unbounded —
   // see that file's comment for why an uncapped fill column could push
@@ -848,6 +888,21 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // one exists, the type's static fromAccount otherwise — computed
   // server-side by the same resolveAccounts() attemptFireflyPost uses, so
   // this column can never show something different from what actually posts.
+  // HDD-TODO #256 — "Always approve this payee" on each aliased side (From and
+  // To independently), hidden once that side's alias has an entry. The cap
+  // prefill is the row's amount in the base currency (a foreign row's base
+  // amount, if set).
+  function autoApproveFor(msg: Message, side: 'from' | 'to'): (() => void) | undefined {
+    const a = side === 'to' ? msg.aliasedTo : msg.aliasedFrom;
+    const aliasId = a?.id;
+    if (!a || aliasId == null || aliasIdsWithRule.has(aliasId)) return undefined;
+    const amount = isForeignCurrency(msg.extractedCurrency, preferredCurrency, currencyOverrides) ? msg.computedBaseAmount : msg.extractedAmount;
+    return () => requestAutoApprove({
+      accountOverrideId: aliasId, original: a.original, alias: a.alias,
+      maxAmount: amount && /^\d+(\.\d+)?$/.test(amount) ? amount : null,
+    });
+  }
+
   const fromColumn: ColumnsType<Message>[number] = {
     title: 'From',
     key: 'from',
@@ -861,16 +916,17 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
     render: (_, msg) => (
       <AccountCell
         value={msg.resolvedFrom}
-        categoryLabel={msg.resolvedFrom ? accountTypeLookup.get(msg.resolvedFrom.toLowerCase()) : undefined}
-        // HDD-TODO #178 — same openEdit(msg) the ⋮ menu's "Edit extracted
+        categoryLabel={msg.resolvedFrom ? accountTypeLookup.get(msg.resolvedFrom, msg.resolvedFromId) : undefined}
+        // HDD-TODO #118 — same openEdit(msg) the ⋮ menu's "Edit extracted
         // fields" item already triggers; every Review row is editable
         // (no status gating here, unlike HistoryTable's canEditPosted).
         // Passing 'manualFrom' focuses this exact field once the Drawer/
         // Modal opens, instead of the library's own first-field default.
         onEdit={() => openEdit(msg, 'manualFrom')}
-        // HDD-TODO #224 — no status gating, unlike onEdit above: reading a
+        // HDD-TODO #155 — no status gating, unlike onEdit above: reading a
         // display value is always safe to redirect.
         onOverride={() => requestAccountOverride(msg.resolvedFrom)}
+        onAutoApprove={autoApproveFor(msg, 'from')}
       />
     ),
   };
@@ -884,7 +940,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // to_account literal fallback — so it's the value to show whenever a real
   // type matched; the raw extracted field is only a fallback for
   // unclassified rows (Triage), where resolvedTo is always null.
-  // HDD-TODO #37 — extractedFromAccount is source-side only and never a
+  // HDD-TODO #36 — extractedFromAccount is source-side only and never a
   // "To" fallback candidate (see resolve-accounts.ts); extractedToAccount
   // is now the single destination-side raw field (previously split across
   // extractedAccount/extractedMerchant).
@@ -903,25 +959,27 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
     onFilter: textOnFilter(toValueFor),
     render: (_, msg) => {
       const value = toValueFor(msg);
-      const matched = value ? accountTypeLookup.get(value.toLowerCase()) : undefined;
+      const matched = value ? accountTypeLookup.get(value, value === msg.resolvedTo ? msg.resolvedToId : null) : undefined;
       // Merchant-driven destinations (no static account/card mapping) that
       // don't match an existing Firefly account yet aren't unresolvable —
       // Firefly auto-creates an Expense account by that name on POST. Say
       // so instead of showing nothing, since "no match" alone reads as an
       // error rather than the expected first-time-merchant case.
-      // HDD-TODO #37 — with account/merchant merged into one
+      // HDD-TODO #36 — with account/merchant merged into one
       // extractedToAccount field, "merchant-driven" now means the shown
       // value is exactly the raw fallback (resolve-accounts.ts case 3: no
       // card/account mapping and no static toAccount configured), not a
       // real resolved Firefly account name.
       const isMerchantDriven = !!msg.extractedToAccount && value === msg.extractedToAccount;
-      const categoryLabel = matched ?? (isMerchantDriven && value ? 'Will default to Expense account' : undefined);
+      const categoryLabel = matched ?? (isMerchantDriven && value && accountLookupReady ? 'Will default to Expense account' : undefined);
       return (
         <AccountCell
           value={value}
           categoryLabel={categoryLabel}
+          labelPending={isMerchantDriven && !matched && !accountLookupReady}
           onEdit={() => openEdit(msg, 'manualTo')}
           onOverride={() => requestAccountOverride(value)}
+          onAutoApprove={autoApproveFor(msg, 'to')}
         />
       );
     },
@@ -981,7 +1039,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       // value below is a floor, not a target; it never needs tuning for
       // label length or font-size changes.
       //
-      // #3/#42 follow-up: "Date / Time" is a space-separated multi-word
+      // #3/#41 follow-up: "Date / Time" is a space-separated multi-word
       // header label, and antd adds its own sort icon into the `<th>` —
       // confirmed by testing that this combination wraps to a second line
       // at the `width: 1` floor (unlike single-word headers like "Amount"
@@ -997,7 +1055,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       sorter: (a, b) => new Date(a.smsTs).getTime() - new Date(b.smsTs).getTime(),
       defaultSortOrder: 'descend',
       // HDD-TODO #6 — range filter alongside the existing sorter; both
-      // icons land in the same nowrap'd header, same fix #3/#42 already
+      // icons land in the same nowrap'd header, same fix #3/#41 already
       // applied to Message Type's sorter+filters combination.
       filterDropdown: (props: FilterDropdownProps) => <DateRangeFilterDropdown {...props} />,
       filterIcon: dateRangeFilterIcon,
@@ -1012,7 +1070,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       title: 'Message Type',
       dataIndex: 'bankSlug',
       key: 'bank',
-      // #3/#42 follow-up: same wrap fix as the Date/Time column just above
+      // #3/#41 follow-up: same wrap fix as the Date/Time column just above
       // — "Message Type" is a two-word header, and this column also gets
       // both a sort icon and a filter-trigger icon from antd (sorter +
       // filters below), so it needs slightly more headroom than Date/Time.
@@ -1022,16 +1080,17 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       sorter: (a, b) => a.bankSlug.localeCompare(b.bankSlug),
       filters: typeFilters,
       onFilter: (value, msg) => typeColumnLabel(msg) === value,
-      // HDD-TODO #83 — this used to also show a "MANUAL" Tag (msg.source ===
+      // HDD-TODO #82 — this used to also show a "MANUAL" Tag (msg.source ===
       // 'manual') via a flex row; that's now a Source KVP card in
       // SmsBodyModal instead (see the SmsBodyModal source={} prop below),
       // so the extra flex wrapper this column needed just to position that
       // Tag is gone too.
       render: (_, msg) => (
         <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.3 }}>
-          <span>{typeColumnLabel(msg)}</span>
+          <span>{typeColumnLabel(msg)}<DirectionSuffix msg={msg} /></span>
           {msg.typeName && <span style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}>{msg.bankSlug}</span>}
-          {/* HDD-TODO #347 — a manual row has no SMS, so its description is the only identifying text. */}
+          <TrailLine msg={msg} currency={preferredCurrency} />
+          {/* HDD-TODO #217 — a manual row has no SMS, so its description is the only identifying text. */}
           {isManualTxRow(msg) && msg.description && (
             <span dir="auto" style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}>{msg.description}</span>
           )}
@@ -1046,7 +1105,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       width: 1,
       align: 'right',
       onCell: () => ({ style: { whiteSpace: 'nowrap' } }),
-      // #3/#42 follow-up — same header-wrap fix as Date/Time and Message
+      // #3/#41 follow-up — same header-wrap fix as Date/Time and Message
       // Type: adding the HDD-TODO #5 range filter next to the existing
       // sorter puts two icons in this header, which can wrap at the bare
       // `width: 1` floor without this.
@@ -1227,6 +1286,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
       onCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       render: (_, msg) => {
         const blocked = needsBaseAmount(msg, preferredCurrency, currencyOverrides);
+        const pickDirection = needsDirectionPick(msg); // HDD-TODO #243
         const otherActionBusy = loadingAction !== null && loadingAction.id !== msg.id;
         const isApproving = loadingAction?.id === msg.id && loadingAction.action === 'approve';
         const isRejecting = loadingAction?.id === msg.id && loadingAction.action === 'reject';
@@ -1242,7 +1302,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             type="primary"
             size="small"
             icon={isApproving ? <LoadingOutlined /> : <CheckOutlined />}
-            disabled={blocked || rowBusy}
+            disabled={blocked || pickDirection || rowBusy}
             onClick={() => void approve(msg.id)}
           >
             Approve
@@ -1258,11 +1318,13 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             {/* HDD-TODO — merged in from the removed standalone View SMS
                 column; leftmost control in the Actions group, same
                 ViewSmsButton/onClick wiring the old column used. */}
-            {/* HDD-TODO #347 — a manual transaction has no SMS to view. */}
+            {/* HDD-TODO #217 — a manual transaction has no SMS to view. */}
             {!isManualTxRow(msg) && <ViewSmsButton onClick={() => setSmsModalTarget(msg)} />}
             {blocked
               ? <Tooltip title="Enter a base amount before approving (§7.7)">{approveButton}</Tooltip>
-              : approveButton}
+              : pickDirection
+                ? <Tooltip title="Pick a direction in Edit">{approveButton}</Tooltip>
+                : approveButton}
             <Button
               danger
               size="small"
@@ -1275,7 +1337,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             <Dropdown
               trigger={['click']}
               disabled={rowBusy || rematchingId !== null}
-              // HDD-TODO #179 — antd's default placement (bottomLeft) grows
+              // HDD-TODO #119 — antd's default placement (bottomLeft) grows
               // the menu rightward from the trigger; this ⋮ button is the
               // rightmost element in the Actions column, so on a narrow
               // viewport that overflows the right edge and antd's
@@ -1286,14 +1348,14 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
               placement="bottomRight"
               menu={{
                 items: [
-                  // HDD-TODO #209 — mobile-only View SMS menu item removed
+                  // HDD-TODO #149 — mobile-only View SMS menu item removed
                   // (coordinator decision): ViewSmsButton now
                   // renders unconditionally as the leftmost Actions control
                   // on both desktop and mobile (MobileCardList reuses this
                   // same render() output), so a separate menu entry was a
                   // true duplicate. One canonical way to open the SMS body.
                   { key: 'edit', label: 'Edit extracted fields', icon: <EditOutlined /> },
-                  // HDD-TODO #347 — manual rows never went through the parser.
+                  // HDD-TODO #217 — manual rows never went through the parser.
                   ...(isManualTxRow(msg) ? [] : [
                     { key: 'rematch', label: 'Re-match against current message types', icon: <RetweetOutlined /> },
                     { key: 'diagnose', label: 'Diagnose match', icon: <BugOutlined /> },
@@ -1349,12 +1411,12 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
     onSeedWidths: seedColumnWidths,
     onResetToDefaultWidth: resetColumnToDefaultWidth,
   });
-  // HDD-TODO #326 — `columns` stays the name the <Table> reads; the
+  // HDD-TODO #196 — `columns` stays the name the <Table> reads; the
   // sibling scroll.x / tableLayout / selection-width values travel with
   // it because all four only make sense together (see ColumnResizeResult).
   const desktopColumns = desktopResize.columns;
 
-  // HDD-TODO #203 — mobile-only chip filters. Desktop's <Table
+  // HDD-TODO #143 — mobile-only chip filters. Desktop's <Table
   // dataSource={pending}> below is untouched and keeps filtering internally
   // through antd's own uncontrolled Table state; `visiblePending` is
   // identical to `pending` whenever isMobile is false, or when no chip
@@ -1373,8 +1435,8 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // elevation color) rather than blending to a single flat color, so it
   // still reads correctly if onRowElevation's own base color ever changes.
   // Base alpha (last rgba) mirrors onRowElevation()'s own base in
-  // antd-theme.ts (HDD-TODO #48/#180) — keep the two in sync if either changes.
-  // HDD-TODO #184 — the glow deliberately overrides zebra striping rather
+  // antd-theme.ts (HDD-TODO #47/#120) — keep the two in sync if either changes.
+  // HDD-TODO #124 — the glow deliberately overrides zebra striping rather
   // than layering on top of it (a third background variant per parity would
   // be more visual noise than the newly-arrived state needs); NEW_ROW_
   // BACKGROUND's own base alpha only needs to track onRowElevation's even-
@@ -1403,15 +1465,16 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   }
 
   function getCheckboxProps(msg: Message) {
-    return { disabled: msg.status !== 'pending_review' || needsBaseAmount(msg, preferredCurrency, currencyOverrides) };
+    // HDD-TODO #243 — same direction gate as the row's Approve button.
+    return { disabled: msg.status !== 'pending_review' || needsBaseAmount(msg, preferredCurrency, currencyOverrides) || needsDirectionPick(msg) };
   }
 
-  // HDD-TODO #31 — antd's desktop <Table> used to get a header "select all"
+  // HDD-TODO #30 — antd's desktop <Table> used to get a header "select all"
   // checkbox for free from rowSelection; MobileCardList has no header row at
   // all, so the same tri-state (all/some/none) control was built here
   // instead, scoped to ReviewTable's own mobile branch (Triage/History/
   // Ignored never pass rowSelection at all).
-  // HDD-TODO #188 — desktop's <Table> now paginates (pagination={{pageSize}}
+  // HDD-TODO #128 — desktop's <Table> now paginates (pagination={{pageSize}}
   // below), and antd's own built-in header checkbox only ever selects rows
   // on the *current page* once pagination is active (its selection hook
   // derives "select all" from the rendered page slice, not the full
@@ -1423,12 +1486,12 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // rowSelection.columnTitle, replacing antd's default page-scoped checkbox
   // on desktop too, so "select all" means the same thing regardless of
   // pagination or viewport.
-  // HDD-TODO #203 — derived from `visiblePending`, not `pending`: with a
+  // HDD-TODO #143 — derived from `visiblePending`, not `pending`: with a
   // mobile chip filter active, "select all" must mean the rows the user can
   // actually see, never rows a filter is currently hiding (these feed
   // money-adjacent bulk actions). Identical to `pending` on desktop and on
   // mobile with no filter active, so neither path changes behavior.
-  // HDD-TODO #241 — this tri-state math (and the "select all" toggle
+  // HDD-TODO #172 — this tri-state math (and the "select all" toggle
   // itself) now lives in src/lib/selection.ts as plain, unit-tested
   // functions instead of being computed inline here — see that file's
   // tests for the cases this is expected to get right (N>1 select-all,
@@ -1441,7 +1504,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   }
 
   const rowSelection = {
-    // HDD-TODO #326 — antd injects this column itself and gives it no
+    // HDD-TODO #196 — antd injects this column itself and gives it no
     // default width, so under `table-layout: fixed` it would be a second
     // elastic column splitting the remainder with the slack column. Fed
     // the width measured at switchover; `undefined` (antd's own default)
@@ -1464,13 +1527,13 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   // `1fr 1fr` grid, which needed an isMobile fix to avoid overflow in a
   // narrow sheet) — no layout change needed for the mobile Drawer branch,
   // only the surrounding chrome (Modal vs. Drawer) differs.
-  // HDD-TODO #201 — the converted-amount field only makes sense (and is
+  // HDD-TODO #141 — the converted-amount field only makes sense (and is
   // only shown) for a foreign-currency row — checked against the *live*
   // editDraft currency, not the row's original one, so toggling Currency
   // in the same session shows/hides it immediately rather than requiring a
   // re-open of the form.
   const editDraftIsForeign = isForeignCurrency(editDraft?.extractedCurrency ?? null, preferredCurrency, currencyOverrides);
-  // HDD-TODO #330 — splitting is refused on foreign-currency rows.
+  // HDD-TODO #200 — splitting is refused on foreign-currency rows.
   const splitDisabledReason = editDraftIsForeign || editTarget?.computedBaseAmount != null
     ? 'Not available for foreign-currency transactions.'
     : null;
@@ -1515,7 +1578,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   //      same attachResolved* output every table row already carries.
   //
   // saveEdit() also performs the close (setEditTarget/setEditDraft/
-  // setEditFocusField all null, the same three Cancel clears — #237 round 8),
+  // setEditFocusField all null, the same three Cancel clears — #168 round 8),
   // so there is no separate closeEditDrawer() call here and no sixth close
   // path that could skip the focus clear.
   async function createAutoTagRule(focus: 'category' | 'tags') {
@@ -1559,7 +1622,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
                   foreground inversion, per CLAUDE.md's FAHEDPIS rule for a small
                   control), Active and Focus for free.
 
-                  A plain `title`, NEVER an antd <Tooltip>: #237 round 4
+                  A plain `title`, NEVER an antd <Tooltip>: #168 round 4
                   root-caused a hard crash ("Hook can only be invoked from render
                   methods") plus two simultaneously-mounted Modals from exactly
                   this shape — a Tooltip-wrapped trigger opening a Modal that
@@ -1588,7 +1651,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             </label>
           )}
           {key === 'extractedDate' ? (
-            // HDD-TODO #61
+            // HDD-TODO #60
             <DatePicker
               style={{ width: '100%' }}
               format="YYYY-MM-DD"
@@ -1597,7 +1660,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
                 setEditDraft(d => d && { ...d, extractedDate: dateString ?? '' })}
             />
           ) : key === 'extractedTime' ? (
-            // HDD-TODO #62
+            // HDD-TODO #61
             <TimePicker
               style={{ width: '100%' }}
               format="HH:mm"
@@ -1606,10 +1669,10 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
                 setEditDraft(d => d && { ...d, extractedTime: timeString ?? '' })}
             />
           ) : key === 'manualFrom' || key === 'manualTo' ? (
-            // HDD-TODO #193 — manual override, decoupled from the raw
+            // HDD-TODO #133 — manual override, decoupled from the raw
             // extractedFromAccount/extractedToAccount text. allowCustom is
             // required (typed free text must still work, matching Tab 1's
-            // pre-#177 behavior); showMappingTab enables Tab 2 (Ashkeeper
+            // pre-#117 behavior); showMappingTab enables Tab 2 (Ashkeeper
             // card_accounts mappings for this row's bank).
             <FireflyAccountSelect
               id={key === editFocusField ? EDIT_FOCUS_TARGET_ID : undefined}
@@ -1619,9 +1682,14 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
                 (key === 'manualFrom' ? setManualFromTouched : setManualToTouched)(true);
               }}
               allowCustom
+              allowCreate
+              defaultCurrency={normalizeExtractedCurrency(editDraft.extractedCurrency, currencyOverrides) ?? preferredCurrency}
               grouped
               showMappingTab
               bankSlug={editTarget?.bankSlug}
+              refusal={editTarget ? editSideRefusal(editTarget, editDirection,
+                key === 'manualFrom' ? editDraft.manualTo : editDraft.manualFrom,
+                key === 'manualFrom' ? 'source' : 'destination') : undefined}
             />
           ) : key === 'description' ? (
             <Input
@@ -1645,7 +1713,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
               dir="auto"
             />
           ) : key === 'category' ? (
-            // HDD-TODO #229 — free text (Firefly auto-creates an unknown
+            // HDD-TODO #160 — free text (Firefly auto-creates an unknown
             // category name), with existing categories offered as
             // suggestions rather than a closed dropdown.
             <AutoComplete
@@ -1663,7 +1731,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
               // caused the stuck-open/snapped-closed bugs this whole
               // mechanism went through — see that effect's own comment.
               //
-              // HDD-TODO #320 — also requires editFocusFieldReady, not
+              // HDD-TODO #190 — also requires editFocusFieldReady, not
               // just `key === editFocusField`: see that state's own
               // declaration comment for the sticky-8px-dropdown race this
               // closes.
@@ -1678,7 +1746,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
               style={{ width: '100%' }}
             />
           ) : key === 'tags' ? (
-            // HDD-TODO #229 — antd's own "tags" mode: existing tags are
+            // HDD-TODO #160 — antd's own "tags" mode: existing tags are
             // offered as suggestions, typing anything else adds it as a
             // new tag chip (Firefly auto-creates an unknown tag name).
             <Select
@@ -1686,7 +1754,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
               // See the category AutoComplete branch above for why this is
               // a declarative `open`, not the manualFrom/manualTo
               // click-trigger, and why onOpenChange only acts on `false`
-              // — and HDD-TODO #320 for why editFocusFieldReady also gates it.
+              // — and HDD-TODO #190 for why editFocusFieldReady also gates it.
               open={key === editFocusField && editFocusFieldReady && !editSplits ? true : undefined}
               onOpenChange={(open: boolean) => { if (!open && key === editFocusField) setEditFocusField(null); }}
               mode="tags"
@@ -1713,7 +1781,9 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   const editFormBody = editDraft && (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: isMobile ? 0 : '8px' }}>
       {editFieldKeys.filter((key) => key !== 'category' && key !== 'tags').map((key) => renderEditField(key))}
-      {/* HDD-TODO #330 — Category/Tags <-> split editor: one height-animated region. */}
+      {/* HDD-TODO #243 — dynamic templates only. */}
+      {editIsDynamic && <DirectionSelect target={editTarget} value={editDirection} onChange={setEditDirection} />}
+      {/* HDD-TODO #200 — Category/Tags <-> split editor: one height-animated region. */}
       <SwapRegion swapKey={editSplits ? 'split' : 'single'}>
         {editSplits ? (
           <SplitEditor
@@ -1762,7 +1832,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
         class="ak-sticky-heading"
         style={{
           paddingBottom: '20px', display: 'flex', alignItems: 'center',
-          // HDD-TODO #240 — was `justify-content: space-between,
+          // HDD-TODO #171 — was `justify-content: space-between,
           // flex-wrap: wrap`: on mobile the bulk-actions bar is pulled out
           // of this row entirely (position: fixed, see .ak-bulk-actions-bar
           // in global.css), so the only two items actually competing for
@@ -1789,13 +1859,13 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
           </span>
           <StatusCountBadge statuses={['pending_review', 'post_failed']} initialCount={pending.length} />
         </h2>
-        {/* HDD-TODO #45 — manual-message button stays in its normal toolbar
+        {/* HDD-TODO #44 — manual-message button stays in its normal toolbar
             position on the right; the bulk-actions bar (when a selection is
             active) sits alongside it in the same right-hand group rather
             than replacing it, so neither ever overlaps or hides the other. */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flexShrink: 0 }}>
           {selectedRowKeys.length > 0 && (
-            // Item #32 — .ak-bulk-actions-bar pins this above the fixed mobile
+            // Item #31 — .ak-bulk-actions-bar pins this above the fixed mobile
             // bottom nav (see global.css); no-op above the 640px breakpoint,
             // where it stays inline here next to the heading.
             <div className="ak-bulk-actions-bar" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -1826,7 +1896,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
                   Delete selected
                 </Button>
               </Popconfirm>
-              {/* HDD-TODO #243 — trailing, icon-only X (owner's explicit call
+              {/* HDD-TODO #174 — trailing, icon-only X (owner's explicit call
                   over a leading/top-right position): last control in the
                   group, after Delete selected. On the stacked mobile bar it
                   falls onto its own row at the bottom; on the desktop inline
@@ -1852,12 +1922,12 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
               />
             </div>
           )}
-          {/* HDD-TODO #240 — "Add a manual message" was too long to sit next
+          {/* HDD-TODO #171 — "Add a manual message" was too long to sit next
               to "Pending Review" at mobile widths; shortened wording only
               (the leading "+" in the ticket text is the existing
               PlusOutlined icon, not literal text to add). Same label used
               on HistoryTable's identical button, for consistency. */}
-          {/* HDD-TODO #45/#347 — split button; refresh() on dialog close re-pulls
+          {/* HDD-TODO #44/#217 — split button; refresh() on dialog close re-pulls
               pending_review/post_failed so a new row shows without a reload. */}
           <AddMessageButton onChanged={() => void refresh()} />
         </div>
@@ -1888,7 +1958,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             rowSelection={rowSelection}
             emptyView={renderEmpty()}
             getRowStyle={cardStyleForRow}
-            // HDD-TODO #306 — Error FAHEDPIS state. Only Review can ever hold
+            // HDD-TODO #176 — Error FAHEDPIS state. Only Review can ever hold
             // a post_failed row (History/Triage/Ignored's own status sets
             // never include it — checked before wiring, see MobileCardList's
             // getRowState doc comment).
@@ -1913,7 +1983,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             rowClassName={(msg: Message) => (highlightedId === msg.id ? 'ak-row-highlight' : '')}
             rowSelection={rowSelection}
             sticky={{ offsetHeader: stickyOffset }}
-            // HDD-TODO #326 — 'max-content' until this table's first
+            // HDD-TODO #196 — 'max-content' until this table's first
             // resize, then the explicit widths' pixel total; see
             // ColumnResizeResult. Still always set, so the table scrolls
             // within itself instead of blowing out the page
@@ -1927,8 +1997,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
         open={apiCallTarget !== null}
         onClose={() => setApiCallTarget(null)}
         responseStatus={apiCallTarget?.fireflyResponseStatus ?? null}
-        requestPayload={apiCallTarget?.fireflyRequestPayload ?? null}
-        responseBody={apiCallTarget?.fireflyResponseBody ?? null}
+        messageId={apiCallTarget?.id ?? null}
         errorMessage={apiCallTarget?.fireflyPostError ?? null}
         bankSlug={apiCallTarget?.bankSlug}
         typeName={apiCallTarget?.typeName}
@@ -1976,7 +2045,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             // state, so the open survives even if the Modal's focus trap
             // later reclaims literal DOM focus. category/tags are antd
             // Select/AutoComplete: a .click() on their internal input lost
-            // that same race (QA-found, #237 follow-up) — Select's open
+            // that same race (QA-found, #168 follow-up) — Select's open
             // state depends on the input staying focused, and the Modal's
             // own focus management was winning that race, leaving the
             // dropdown never-opened and focus stranded on the Modal's
@@ -1996,7 +2065,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             // still handled by the separate fixed-delay useEffect keyed on
             // editFocusField, for that same reason.
             //
-            // HDD-TODO #320 — this callback DOES now gate those two
+            // HDD-TODO #190 — this callback DOES now gate those two
             // fields' dropdown-open state, but only by flipping a boolean
             // (editFocusFieldReady) that their own declarative `open` prop
             // reads — it never touches the control directly, so it
@@ -2043,7 +2112,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             // state, so the open survives even if the Modal's focus trap
             // later reclaims literal DOM focus. category/tags are antd
             // Select/AutoComplete: a .click() on their internal input lost
-            // that same race (QA-found, #237 follow-up) — Select's open
+            // that same race (QA-found, #168 follow-up) — Select's open
             // state depends on the input staying focused, and the Modal's
             // own focus management was winning that race, leaving the
             // dropdown never-opened and focus stranded on the Modal's
@@ -2063,7 +2132,7 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
             // still handled by the separate fixed-delay useEffect keyed on
             // editFocusField, for that same reason.
             //
-            // HDD-TODO #320 — this callback DOES now gate those two
+            // HDD-TODO #190 — this callback DOES now gate those two
             // fields' dropdown-open state, but only by flipping a boolean
             // (editFocusFieldReady) that their own declarative `open` prop
             // reads — it never touches the control directly, so it

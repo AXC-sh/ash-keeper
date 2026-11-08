@@ -2,19 +2,19 @@ import type { ComponentChildren } from 'preact';
 import { MessageOutlined } from '@ant-design/icons';
 import { Tooltip } from 'antd';
 
-// HDD-TODO #186/#190 — shared between ReviewTable and HistoryTable, the
+// HDD-TODO #126/#130 — shared between ReviewTable and HistoryTable, the
 // only two tables with a Status column. Two related gaps fixed together:
 //
-// (#186) The "view SMS" icon (a bare <MessageOutlined onClick>) and the
+// (#126) The "view SMS" icon (a bare <MessageOutlined onClick>) and the
 // Status column's colored Tag ("pill", clickable to open ApiCallModal via a
 // plain <span onClick>) were neither one a real <button> — so neither
-// picked up #183's FAHEDPI button:not(.ant-btn) hover/focus/active rules in
+// picked up #123's FAHEDPI button:not(.ant-btn) hover/focus/active rules in
 // global.css, which only apply to actual <button> elements. Fixed by making
 // both real <button> markup instead of adding any new CSS — reuses the
 // existing centralized rule set exactly as that ticket intended, rather
 // than duplicating it per-component.
 //
-// (#190) The status Tag itself had no border, reading as flat/blended
+// (#130) The status Tag itself had no border, reading as flat/blended
 // against the table's translucent row background. STATUS_PILL_TAG_STYLE
 // adds one, using the app's standard colorBorder/colorBorderSecondary value
 // (#3a332c, antd-theme.ts) rather than a color-matched-per-variant border —

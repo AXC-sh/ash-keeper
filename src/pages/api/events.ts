@@ -32,7 +32,7 @@ export const GET: APIRoute = ({ request }) => {
         clearInterval(pingInterval);
       };
 
-      // HDD-TODO #212 — cancel() only fires once the adapter itself notices
+      // HDD-TODO #152 — cancel() only fires once the adapter itself notices
       // the stream is dead, which here was only ever discovered by a ping
       // write failing (up to a 25s lag). request.signal fires the instant
       // the underlying connection aborts, so a rapid run of page navigations

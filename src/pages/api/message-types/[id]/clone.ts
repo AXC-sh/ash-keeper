@@ -16,7 +16,7 @@ export const POST: APIRoute = ({ params }) => {
   const source = db.select().from(messageTypes).where(eq(messageTypes.id, id)).get();
   if (!source) return new Response('Not found', { status: 404 });
 
-  // HDD-TODO #169 — without this, sortOrder defaults to 0 and the clone
+  // HDD-TODO #109 — without this, sortOrder defaults to 0 and the clone
   // jumps to the front of the bank's card list (GET orders by sortOrder
   // asc), silently reordering the user's arranged list. Same max(sortOrder)+1
   // pattern as POST /message-types and the bank-change path in PUT [id].ts.

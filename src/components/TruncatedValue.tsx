@@ -1,4 +1,4 @@
-import { useRef, useState, useLayoutEffect } from 'preact/hooks';
+import { useRef, useState, useEffect } from 'preact/hooks';
 import { Popover } from 'antd';
 
 interface Props {
@@ -25,7 +25,10 @@ export function TruncatedValue({ value, style, dir }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [truncated, setTruncated] = useState(false);
 
-  useLayoutEffect(() => {
+  // #270: useEffect, not useLayoutEffect. Under preact/compat antd injects its styles in layout
+  // effects too; measuring in one first forced a style pass without them, so every antd Tag
+  // mounted in the same render then animated (font-size, colour) into its real style.
+  useEffect(() => {
     const el = ref.current;
     if (!el) return;
     setTruncated(el.scrollWidth > el.clientWidth);

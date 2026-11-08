@@ -14,7 +14,7 @@ function readStoredSpacingPx(): number {
 // to the Compact/Normal/Comfortable setting — SettingsPopup's applySpacing
 // dispatches ashkeeper:row-spacing-change alongside setting the CSS var.
 export function useRowSpacingPx(): number {
-  // HDD-TODO #179 — every consumer of this hook (Review/History/Triage/
+  // HDD-TODO #119 — every consumer of this hook (Review/History/Triage/
   // Ignored/BulkImportPane, and FireflyAccountSelect/SearchPalette/
   // SettingsPopup nested inside them) only ever mounts via a
   // client:only="preact" island (see AppLayout.astro/review.astro etc.) —

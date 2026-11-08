@@ -2,7 +2,7 @@
 // Respects prefers-reduced-motion and the ashkeeper-animation localStorage pref.
 // Dispatching 'ashkeeper:animation-change' CustomEvent toggles it live.
 //
-// HDD-TODO #46 — a 'message:new' SSE event (the same event
+// HDD-TODO #45 — a 'message:new' SSE event (the same event
 // IncomingMessageToast.tsx/NavUnreadDots.tsx react to) triggers a temporary
 // intensity boost: the ambient particles briefly brighten and a burst of
 // extra, faster/brighter embers spawns, both decaying back to the normal
@@ -73,7 +73,7 @@ function triggerBoost() {
 }
 
 function shouldRun(): boolean {
-  // HDD-TODO #68 — an explicit in-app choice (either direction) must win over
+  // HDD-TODO #67 — an explicit in-app choice (either direction) must win over
   // the OS-level prefers-reduced-motion signal, which otherwise silently
   // vetoed animations even after the user explicitly turned the Settings
   // toggle back on — the toggle would show "on" while the canvas stayed

@@ -44,7 +44,7 @@ describe('processBulkImport', () => {
     }).run();
   });
 
-  // HDD-TODO #75/#162 — smsTs must be built in the `+HH:MM`-offset shape
+  // HDD-TODO #74/#102 — smsTs must be built in the `+HH:MM`-offset shape
   // every other producer uses, not `.mmmZ` (see
   // .claude/skills/manual-ts-offset-convention/SKILL.md). 1700000000000 ms
   // is 2023-11-14T22:13:20.000Z; Amman is a fixed +03:00 offset (no DST
@@ -74,7 +74,7 @@ describe('processBulkImport', () => {
     expect(offset).toMatch(/^[+-]\d{2}:\d{2}$/);
   });
 
-  // HDD-TODO #163 — a transfer-type message's per-message extracted
+  // HDD-TODO #103 — a transfer-type message's per-message extracted
   // destination must be staged, not silently dropped in favor of the
   // type's static toAccount fallback (which is what happens if this column
   // is omitted from the staged-row insert).

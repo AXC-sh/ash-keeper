@@ -5,8 +5,9 @@ import { db } from '../../db/index.js';
 import { settings } from '../../db/schema.js';
 import { testConnection, normalizeFireflyUrl, FireflyConnectionError, fireflyStatusHeader } from '../../lib/firefly.js';
 import { retryFailedPosts } from '../../lib/actions.js';
+import { refreshAllowedHosts } from '../../lib/allowed-hosts.js';
 
-// HDD-TODO #89 — a bare hostname (or IPv4 literal), matching what
+// HDD-TODO #88 — a bare hostname (or IPv4 literal), matching what
 // `new URL(origin).hostname` (see middleware.ts's originHostname()) actually
 // produces/compares against. `.hostname` never includes a port, so a
 // `host:port` entry could never match anything the CSRF check or Vite's
@@ -14,7 +15,7 @@ import { retryFailedPosts } from '../../lib/actions.js';
 // silently accepted and silently useless. No protocol, path, or whitespace.
 const HOSTNAME_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
-// HDD-TODO #171 — the WHATWG URL parser always keeps the brackets on an
+// HDD-TODO #111 — the WHATWG URL parser always keeps the brackets on an
 // IPv6 hostname (`new URL('http://[::1]:3000/').hostname === '[::1]'`), so a
 // bracketed IPv6 literal is exactly what `new URL(origin).hostname` produces
 // and must be accepted here too. It's a real exception to "no colons": the
@@ -99,7 +100,7 @@ export const POST: APIRoute = async ({ request }) => {
     dedupedExtraHosts = [...new Set(normalized)];
   }
 
-  // HDD-TODO #170 — fireflyUrl and fireflyToken no longer need to be
+  // HDD-TODO #110 — fireflyUrl and fireflyToken no longer need to be
   // submitted together: either can be updated independently, falling back
   // to the currently-stored value of the other to actually test the
   // connection against. testConnection always needs a real (url, token)
@@ -153,6 +154,8 @@ export const POST: APIRoute = async ({ request }) => {
     .values(merged)
     .onConflictDoUpdate({ target: settings.id, set: merged })
     .run();
+
+  if (dedupedExtraHosts !== undefined) refreshAllowedHosts(dedupedExtraHosts);
 
   // Item 2 — a credential fix is exactly the moment stuck post_failed rows
   // are most likely to now succeed; only runs when the URL/token actually

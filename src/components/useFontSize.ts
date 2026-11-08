@@ -16,7 +16,7 @@ function readStoredRootPx(): number {
 // the CSS var. Offset by -2 to preserve the existing default relationship
 // (18px root -> antd's 16px token, antd's own base default is 14).
 export function useFontSizePx(): number {
-  // HDD-TODO #179 — see useRowSpacingPx's identical comment: every consumer
+  // HDD-TODO #119 — see useRowSpacingPx's identical comment: every consumer
   // of this hook only ever mounts via a client:only="preact" island, so
   // there's no SSR render for a fixed default to protect against — reading
   // the real value synchronously via a lazy initializer avoids the

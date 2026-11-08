@@ -5,8 +5,8 @@ import { describe, it, expect } from 'vitest';
 // logic (the try/catch around the fresh better-sqlite3 connection, and
 // process.env itself, both need a real file/process to exercise
 // meaningfully) is covered by the live end-to-end check instead: HDD-TODO
-// #89's task report notes it was restarted against the real dev DB with
-// the column present, absent, and with a populated value; HDD-TODO #125
+// #88's task report notes it was restarted against the real dev DB with
+// the column present, absent, and with a populated value; HDD-TODO #89
 // removed the hardcoded personal domain in favor of this env var.
 function parseEnvAllowedHosts(raw: string | undefined): string[] {
   if (!raw) return [];
@@ -24,7 +24,7 @@ function parseExtraAllowedHosts(raw: string | undefined): string[] {
   return parsed.filter((h): h is string => typeof h === 'string' && h.length > 0);
 }
 
-describe('readExtraAllowedHosts JSON parsing (HDD-TODO #89)', () => {
+describe('readExtraAllowedHosts JSON parsing (HDD-TODO #88)', () => {
   it('returns an empty array for undefined (row/column missing)', () => {
     expect(parseExtraAllowedHosts(undefined)).toEqual([]);
   });
@@ -51,7 +51,7 @@ describe('readExtraAllowedHosts JSON parsing (HDD-TODO #89)', () => {
   });
 });
 
-describe('readEnvAllowedHosts parsing (HDD-TODO #125)', () => {
+describe('readEnvAllowedHosts parsing (HDD-TODO #89)', () => {
   it('returns an empty array when unset', () => {
     expect(parseEnvAllowedHosts(undefined)).toEqual([]);
   });

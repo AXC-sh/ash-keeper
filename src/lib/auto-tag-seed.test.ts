@@ -13,7 +13,7 @@ import { applyAutoTagRules, buildAutoTagContext } from './auto-tag.js';
 // harness (not currency-overrides.test.ts's DATABASE_PATH one) because
 // applyAutoTagRules takes an injectable db handle, so there is no module
 // singleton to redirect. The harness was originally copied from fx.test.ts,
-// deleted with track_available_balance in HDD-TODO #236.
+// deleted with track_available_balance in HDD-TODO #167.
 const migrationsFolder = resolve(dirname(fileURLToPath(import.meta.url)), '../db/migrations');
 
 function makeTestDb() {

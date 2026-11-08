@@ -4,7 +4,7 @@ import { db } from '../../../db/index.js';
 import { manualTxTemplates } from '../../../db/schema.js';
 import { normalizeTemplate, templateNameTaken } from '../../../lib/manual-tx.js';
 
-// HDD-TODO #347 — get/update/delete one template. PUT is partial: only the
+// HDD-TODO #217 — get/update/delete one template. PUT is partial: only the
 // keys present are validated and written. Nothing references a template, so
 // DELETE needs no FK check.
 

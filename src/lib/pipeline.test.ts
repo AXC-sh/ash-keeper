@@ -114,7 +114,7 @@ describe('ingest pipeline', () => {
     expect(rows).toHaveLength(1);
   });
 
-  // HDD-TODO #164 — the dedup lookup must exclude 'staged' (uncommitted
+  // HDD-TODO #104 — the dedup lookup must exclude 'staged' (uncommitted
   // bulk-import) rows; without the status filter, a live webhook message
   // colliding with a not-yet-committed staged row was silently dropped as
   // a false duplicate.
@@ -202,7 +202,7 @@ describe('ingest pipeline', () => {
     }).run();
   }
 
-  it('HDD-TODO #63 — a manual message with no supplied ts uses the date/time parsed out of the sms body, not Date.now()', async () => {
+  it('HDD-TODO #62 — a manual message with no supplied ts uses the date/time parsed out of the sms body, not Date.now()', async () => {
     seedDatedType(testDb);
 
     // '' is the sentinel the manual-message API route sends when the caller
@@ -216,15 +216,15 @@ describe('ingest pipeline', () => {
     const msg = testDb.select().from(messages)
       .where(eq(messages.id, (result as { messageId: number }).messageId)).get();
 
-    // The pasted date/time wins over "now" (#63) and lands in a real
-    // +HH:MM-offset ISO string, not a `.toISOString()` Z/millis form (#53 —
+    // The pasted date/time wins over "now" (#62) and lands in a real
+    // +HH:MM-offset ISO string, not a `.toISOString()` Z/millis form (#52 —
     // the format that corrupted a real message's Firefly `date` field).
     expect(msg?.smsTs).toBe('2031-07-23T15:56:00+03:00');
     expect(msg?.extractedDate).toBe('23-Jul-2031');
     expect(msg?.extractedTime).toBe('15:56');
   });
 
-  it('HDD-TODO #53 — a manual message with no supplied ts and no parseable date falls back to a correctly-offset "now", not a Z/millis toISOString()', async () => {
+  it('HDD-TODO #52 — a manual message with no supplied ts and no parseable date falls back to a correctly-offset "now", not a Z/millis toISOString()', async () => {
     const result = await ingest(
       { bank: 'example-bank', ts: '', sms: PURCHASE_SMS },
       { db: testDb },
@@ -235,7 +235,7 @@ describe('ingest pipeline', () => {
     expect(msg?.smsTs).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+03:00$/);
   });
 
-  it('HDD-TODO #63 side effect — two manual submissions of identical content-dated sms now dedup against each other (content-derived ts hashes the same)', async () => {
+  it('HDD-TODO #62 side effect — two manual submissions of identical content-dated sms now dedup against each other (content-derived ts hashes the same)', async () => {
     seedDatedType(testDb);
 
     const first = await ingest({ bank: 'example-bank', ts: '', sms: DATED_SMS }, { db: testDb }, { isManual: true });

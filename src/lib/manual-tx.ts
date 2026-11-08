@@ -1,4 +1,4 @@
-// HDD-TODO #347 — manual transactions: cash with no SMS. A manual
+// HDD-TODO #217 — manual transactions: cash with no SMS. A manual
 // transaction is a normal `messages` row (so Review/History, Approve,
 // edit-posted, Resync, delete and send-back all keep working) that skips
 // classification entirely:
@@ -75,6 +75,12 @@ function optionalCurrency(body: Record<string, unknown>, key: string): Result<{ 
   const code = r.value.toUpperCase();
   if (!/^[A-Z]{3}$/.test(code)) return { error: `${key} must be a 3-letter ISO 4217 code` };
   return { value: code };
+}
+
+function optionalId(body: Record<string, unknown>, key: string): Result<{ value: number | null }> {
+  const v = body[key] ?? null;
+  if (v === null) return { value: null };
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? { value: v } : { error: `${key} must be a positive integer or null` };
 }
 
 function direction(body: Record<string, unknown>): Result<{ value: Direction }> {
@@ -156,6 +162,9 @@ export interface ManualTxInput {
   direction: Direction;
   fromAccount: string;
   toAccount: string;
+  // #262 — Firefly ids of the accounts picked from the live list (null: typed).
+  fromAccountId: number | null;
+  toAccountId: number | null;
   amount: string;
   currency: string | null;
   baseAmount: string | null;
@@ -176,6 +185,10 @@ export function normalizeManualTx(body: Record<string, unknown>): Result<ManualT
   if ('error' in from) return from;
   const to = requiredText(body, 'toAccount');
   if ('error' in to) return to;
+  const fromId = optionalId(body, 'fromAccountId');
+  if ('error' in fromId) return fromId;
+  const toId = optionalId(body, 'toAccountId');
+  if ('error' in toId) return toId;
   const amount = optionalAmount(body, 'amount');
   if ('error' in amount) return amount;
   if (amount.value === null) return { error: 'amount is required' };
@@ -217,6 +230,8 @@ export function normalizeManualTx(body: Record<string, unknown>): Result<ManualT
     direction: dir.value,
     fromAccount: from.value,
     toAccount: to.value,
+    fromAccountId: fromId.value,
+    toAccountId: toId.value,
     amount: amount.value,
     currency: currency.value,
     baseAmount: baseAmount.value,
@@ -243,7 +258,7 @@ export interface ManualTxResult {
   // Firefly error (status post_failed), or a precondition (Firefly not
   // configured, missing base amount) that left it in pending_review.
   error: string | null;
-  // HDD-TODO #359 — Firefly's HTTP status (0 = unreachable) when the post failed at Firefly.
+  // HDD-TODO #229 — Firefly's HTTP status (0 = unreachable) when the post failed at Firefly.
   fireflyStatus: number | null;
   templateId: number | null;
 }
@@ -272,10 +287,21 @@ export async function createManualTransaction(
 
   const accounts = await tryListAccounts(db);
   const named = { from: input.fromAccount, to: input.toAccount };
+  const ids = { from: input.fromAccountId, to: input.toAccountId };
   const sides = ownedSides(input.direction);
+  // #262 — a picked id must be that name's account; it then decides the side
+  // (a same-named account of another kind is not it).
+  const isNamed = (a: FireflyAccount, side: 'from' | 'to') =>
+    ids[side] != null ? a.id === String(ids[side]) : a.name === named[side];
   if (accounts) {
+    for (const side of ['from', 'to'] as const) {
+      const picked = ids[side] != null ? accounts.find((a) => a.id === String(ids[side])) : null;
+      if (picked === undefined || (picked && picked.name.trim() !== named[side])) {
+        throw new ManualTxError(400, `The picked ${side === 'from' ? 'From' : 'To'} account (Firefly #${ids[side]}) is not "${named[side]}" in Firefly — pick it again`);
+      }
+    }
     for (const side of sides) {
-      const ok = accounts.some((a) => a.name === named[side] && OWNED_ACCOUNT_TYPES.has(a.type));
+      const ok = accounts.some((a) => isNamed(a, side) && OWNED_ACCOUNT_TYPES.has(a.type));
       if (!ok) {
         throw new ManualTxError(400,
           `"${named[side]}" is not an existing Firefly asset or liability account — a ${input.direction}'s ` +
@@ -286,7 +312,7 @@ export async function createManualTransaction(
 
   // "The account currency" is the own side's currency: the source for a
   // withdrawal/transfer, the destination for a deposit.
-  const ownAccount = accounts?.find((a) => a.name === named[sides[0]]);
+  const ownAccount = accounts?.find((a) => isNamed(a, sides[0]) && OWNED_ACCOUNT_TYPES.has(a.type));
   const accountCurrency = ownAccount?.currencyCode ?? getBaseCurrency(db);
   const currency = input.currency ?? accountCurrency;
   const foreign = currency !== accountCurrency;
@@ -339,6 +365,8 @@ export async function createManualTransaction(
       extractedTime: input.time,
       manualFromAccount: input.fromAccount,
       manualToAccount: input.toAccount,
+      manualFromAccountId: input.fromAccountId,
+      manualToAccountId: input.toAccountId,
       customNote: input.note,
       category: input.category,
       tags: input.tags,

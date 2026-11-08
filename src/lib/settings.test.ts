@@ -71,7 +71,7 @@ describe('settings response serialization', () => {
 });
 
 // Mirrors the exact fireflyUrl/fireflyToken coupling logic in POST
-// /api/settings (HDD-TODO #170): either field can be updated independently,
+// /api/settings (HDD-TODO #110): either field can be updated independently,
 // falling back to the currently-stored value of the other one to determine
 // whether there's enough to test the connection with. Returns the effective
 // (url, token) pair to test plus whether the request needs to be rejected
@@ -91,7 +91,7 @@ function resolveFireflyUpdate(
   };
 }
 
-describe('fireflyUrl/fireflyToken independent update (HDD-TODO #170)', () => {
+describe('fireflyUrl/fireflyToken independent update (HDD-TODO #110)', () => {
   it('allows updating the URL only, reusing the already-stored token', () => {
     const result = resolveFireflyUpdate(
       { fireflyUrl: 'https://new-firefly.lan' },
@@ -161,7 +161,7 @@ describe('taskerExportFilename validation (item 5)', () => {
 });
 
 // Mirrors the exact extraAllowedHosts validation in POST /api/settings
-// (HDD-TODO #89, bracketed-IPv6 exception added for #171): a bare hostname,
+// (HDD-TODO #88, bracketed-IPv6 exception added for #111): a bare hostname,
 // IPv4 literal, or bracketed IPv6 literal only, matching what
 // `new URL(origin).hostname` would ever produce/compare against — no
 // protocol, path, port, or whitespace.
@@ -173,7 +173,7 @@ function isValidExtraHost(h: string): boolean {
   return h.length > 0 && !/\s/.test(h) && !h.includes('/') && !h.includes(':') && HOSTNAME_RE.test(h);
 }
 
-describe('extraAllowedHosts validation (HDD-TODO #89)', () => {
+describe('extraAllowedHosts validation (HDD-TODO #88)', () => {
   it('accepts a plain hostname', () => {
     expect(isValidExtraHost('my-other-host.example.com')).toBe(true);
   });
@@ -217,7 +217,7 @@ describe('extraAllowedHosts validation (HDD-TODO #89)', () => {
     expect(deduped).toEqual(['myhost.example.com', '192.168.1.50']);
   });
 
-  // HDD-TODO #171
+  // HDD-TODO #111
   it('accepts a bracketed IPv6 loopback literal', () => {
     expect(isValidExtraHost('[::1]')).toBe(true);
   });

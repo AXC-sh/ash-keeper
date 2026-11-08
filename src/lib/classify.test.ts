@@ -2,12 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { classify, diagnosePattern, parsePatternSegments, projectFields, projectTokens, type MessageTypeRow } from './classify.js';
 import { buildPattern, type Span } from './regex-builder.js';
 
-// HDD-TODO #176 — structurally-real Cliq (message type 12, bank example-bank)
+// HDD-TODO #116 — structurally-real Cliq (message type 12, bank example-bank)
 // samples this session's manual debugging turned up, with the recipient
 // name/account/amount/balance replaced by placeholders (privacy
 // pass) — the shape that matters for these tests is unchanged: messages
 // 148/153 always have "JO" followed by TWO SPACES then "تم" (real webhook
-// SMS never sends a literal newline — HDD-TODO #72/#127).
+// SMS never sends a literal newline — HDD-TODO #71/#91).
 const CLIQ_SMS_153 =
   'JO  تم قيد دفعة كليك بمبلغ 100.000JOD من حساب 500*1234 إلى SAMPLE RECIPIENT ONE الرصيد 1234.567JOD';
 const CLIQ_SMS_148 =
@@ -186,7 +186,7 @@ describe('projectTokens', () => {
   });
 });
 
-// #226/#39-adjacent — Settings > Banks ⋮ menu "Ignore" toggle on a message
+// #157/#38-adjacent — Settings > Banks ⋮ menu "Ignore" toggle on a message
 // type (distinct from ignoreRules, which is a separate bank-scoped regex).
 describe('classify — type-level ignored flag', () => {
   const type: MessageTypeRow = {
@@ -331,7 +331,7 @@ describe('classify — pattern with a named token span (dynamic tokens, Phase B)
   });
 });
 
-describe('#335 staticAmount fallback', () => {
+describe('#205 staticAmount fallback', () => {
   const mk = (over: Partial<MessageTypeRow>): MessageTypeRow => ({
     id: 1, pattern: String.raw`eStatement (?<amount>[\d.]+)?`, fieldMap: { amount: 'amount' }, autoApprove: false, ...over,
   });

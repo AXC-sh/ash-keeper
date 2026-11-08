@@ -30,7 +30,7 @@ export function formatFullDateTime(iso: string): string {
   return `${WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()} · ${time}`;
 }
 
-// HDD-TODO #242 — the mobile card shows a relative label instead of the
+// HDD-TODO #173 — the mobile card shows a relative label instead of the
 // compact absolute one, with formatFullDateTime behind a tap-popover for
 // the precise value (a phone has no hover, so the desktop Tooltip that
 // normally carries it is unreachable there).

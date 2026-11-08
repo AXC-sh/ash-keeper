@@ -1,4 +1,4 @@
-// HDD-TODO #330 — Firefly split transactions. One message posts as one
+// HDD-TODO #200 — Firefly split transactions. One message posts as one
 // Firefly transaction group holding N journals ("splits"). Stored raw in
 // messages.splits as JSON SplitPart[] (same raw-text convention as
 // messages.tags). Pure module with no imports — validation, money math,

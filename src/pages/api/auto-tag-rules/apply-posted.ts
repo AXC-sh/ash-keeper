@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { applyAutoTagRulesToPosted } from '../../../lib/actions.js';
 
-// HDD-TODO #339 — apply auto-tag rules to already-posted History rows and
+// HDD-TODO #209 — apply auto-tag rules to already-posted History rows and
 // re-push them to Firefly. Separate from apply.ts on purpose: that route's
 // exclusion of posted rows stays, since it writes locally only.
 // Body: { ids: number[] (non-empty, positive integers), dryRun: boolean }.
@@ -35,7 +35,7 @@ export const POST: APIRoute = async ({ request }) => {
     return new Response(`at most ${MAX_IDS} ids per request`, { status: 400 });
   }
   const results = await applyAutoTagRulesToPosted(unique, dryRun);
-  // HDD-TODO #359 — first Firefly status among failed rows (401 → token rejected).
+  // HDD-TODO #229 — first Firefly status among failed rows (401 → token rejected).
   const fireflyStatus = results.find((r) => r.fireflyStatus !== undefined)?.fireflyStatus;
   return new Response(JSON.stringify({ results }), {
     headers: {

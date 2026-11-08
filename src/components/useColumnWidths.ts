@@ -18,21 +18,21 @@ export interface ColumnWidths {
    *  drops the saved override so the column falls back to its own default
    *  `width` on the next render. */
   resetWidth: (key: string) => void;
-  /** HDD-TODO #326 (owner's revision) — double-click-to-reset while the
+  /** HDD-TODO #196 (owner's revision) — double-click-to-reset while the
    *  table is switched to `fixed`: restores ONE column to its
    *  switchover-measured width and leaves every other column's deliberate
    *  width alone, so #23's meaning of double-click holds in both layout
    *  modes. See widthsAfterResetToDefault for the two hazards the snapshot
    *  is what prevents, and for when this cascades into a full revert. */
   resetToDefaultWidth: (key: string) => void;
-  /** HDD-TODO #326 — stores a measured width for every column at once (the
+  /** HDD-TODO #196 — stores a measured width for every column at once (the
    *  `table-layout: auto` -> `fixed` switchover). Replaces the map rather
    *  than merging into it: the seed is a complete snapshot of what is
-   *  currently on screen, so a leftover entry from a pre-#326 partial map
+   *  currently on screen, so a leftover entry from a pre-#196 partial map
    *  must not survive it. The same snapshot is kept, separately and
    *  immutably, as the per-column reset target. */
   seedWidths: (widths: Record<string, number>) => void;
-  /** HDD-TODO #326 — full revert: clears every width AND the defaults
+  /** HDD-TODO #196 — full revert: clears every width AND the defaults
    *  snapshot, which drops the table back to `table-layout: auto`
    *  (coverage is what selects `fixed` — see columnWidthsCoverAll). No
    *  longer wired directly to double-click (that is per-column now);
@@ -46,7 +46,7 @@ export function useColumnWidths(tableKey: string): ColumnWidths {
   // render (same reasoning as useRowSpacingPx: every table here only ever
   // mounts via a client:only island, so there's no SSR snapshot to match).
   const [widths, setWidths] = useState<Record<string, number>>(() => loadColumnWidths(tableKey));
-  // HDD-TODO #326 — the switchover snapshot, in its own localStorage key
+  // HDD-TODO #196 — the switchover snapshot, in its own localStorage key
   // (see columnWidthDefaultsStorageKey for why it is not nested into the
   // widths value). Written exactly twice in a table's life: once when the
   // table switches, and once as `{}` on a full revert — never on a drag, so
@@ -54,7 +54,7 @@ export function useColumnWidths(tableKey: string): ColumnWidths {
   // resizing it" record that per-column reset restores from.
   const [defaults, setDefaults] = useState<Record<string, number>>(() => loadColumnWidthDefaults(tableKey));
 
-  // HDD-TODO #327 (finding 2) — persisted from an effect, not inside the
+  // HDD-TODO #197 (finding 2) — persisted from an effect, not inside the
   // setWidths updater above. The updater used to call saveColumnWidths()
   // directly, but setWidth is called from onPointerMove during a drag
   // (ColumnResize.tsx) — that's a synchronous, blocking localStorage write
@@ -68,7 +68,7 @@ export function useColumnWidths(tableKey: string): ColumnWidths {
     saveColumnWidths(tableKey, widths);
   }, [tableKey, widths]);
 
-  // Same persist-from-an-effect rule as the widths above (#327 finding 2),
+  // Same persist-from-an-effect rule as the widths above (#197 finding 2),
   // though this one only ever fires on a switchover or a full revert.
   useEffect(() => {
     saveColumnWidthDefaults(tableKey, defaults);
@@ -103,14 +103,14 @@ export function useColumnWidths(tableKey: string): ColumnWidths {
   // Computed from `widths`/`defaults` in the closure rather than inside a
   // setWidths updater: the full-revert case has to clear the defaults map
   // too, and an updater that also calls another setter is exactly the
-  // impure-updater pattern #327's finding 2 removed from this file. Safe
+  // impure-updater pattern #197's finding 2 removed from this file. Safe
   // from staleness because withColumnResize() runs in each table's render
   // body, so the handler reaching this is always the current render's.
   const resetToDefaultWidth = useCallback((key: string) => {
     const next = widthsAfterResetToDefault(widths, defaults, key);
     // No snapshot entry for this column (defaults key missing or partially
     // cleared — the two localStorage keys can diverge in principle). Fall
-    // back to the pre-#326 behaviour: drop the entry, which lapses coverage
+    // back to the pre-#196 behaviour: drop the entry, which lapses coverage
     // and returns the table to `auto` rather than leaving one column with
     // no explicit width under `fixed`.
     if (next === undefined) {

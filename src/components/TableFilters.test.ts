@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { amountOnFilter, summarizeAmountRange } from './TableFilters.js';
 
-// HDD-TODO #237 follow-up — Amount's filterDropdown gained Category/Tags
+// HDD-TODO #168 follow-up — Amount's filterDropdown gained Category/Tags
 // checklists (owner's own call: no dedicated column for them to filter
 // from, so extend the one filter icon Amount already has). Covers the new
 // JSON encoding (decodeAmountFilter is internal, exercised only through

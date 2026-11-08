@@ -12,7 +12,7 @@ import { isLiveDuplicate } from './dedup.js';
 dayjs.extend(utc);
 dayjs.extend(timezone);
 
-// HDD-TODO #75/#162 — `entry.date` is a real epoch-ms instant (the Android
+// HDD-TODO #74/#102 — `entry.date` is a real epoch-ms instant (the Android
 // SMS provider's own `date` column, UTC, from the SMS Import/Export archive
 // — see docs/PRD.md §7.4/§10.16), not "now", so this can't reuse
 // `pipeline.ts`'s `deriveManualTs` (which labels the server's own current

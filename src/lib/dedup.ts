@@ -13,7 +13,7 @@ type QueryableDb = Pick<AppDb, 'select'>;
 // Single source of truth for "does a non-staged message already exist with
 // this dedupKey" — 'staged' rows are uncommitted bulk-import previews, not
 // real ingested/committed messages, and must never count as a duplicate on
-// their own (HDD-TODO #164/#165). Used by pipeline.ts's ingest() (§7.1 step
+// their own (HDD-TODO #104/#105). Used by pipeline.ts's ingest() (§7.1 step
 // 4) and bulk-import.ts's per-row staging-time preview check — both single-
 // row call sites where one query per call is the natural shape.
 export function isLiveDuplicate(db: QueryableDb, dedupKey: string): boolean {
@@ -25,7 +25,7 @@ export function isLiveDuplicate(db: QueryableDb, dedupKey: string): boolean {
 }
 
 // Batched counterpart for import/commit.ts's per-batch commit loop
-// (HDD-TODO #165) — the same live-duplicate predicate as isLiveDuplicate
+// (HDD-TODO #105) — the same live-duplicate predicate as isLiveDuplicate
 // above, but a single query for the whole batch of candidate dedupKeys
 // instead of one query per row (avoiding an N+1 pattern for a commit of
 // hundreds/thousands of staged rows). Returns the subset of dedupKeys that

@@ -12,7 +12,7 @@ function row(id: number, disabled = false): Row {
 
 const isDisabled = (r: Row) => r.disabled;
 
-// HDD-TODO #241 — "Select all" reportedly only selected the first card on
+// HDD-TODO #172 — "Select all" reportedly only selected the first card on
 // mobile. These pin down the actual reducer (computeSelectableIds /
 // computeSelectionState / toggleSelectAll) that ReviewTable.tsx now calls
 // instead of computing this inline, so a regression here fails a test
@@ -39,7 +39,7 @@ describe('toggleSelectAll', () => {
     expect(toggleSelectAll([], selectableIds)).toEqual([1, 3]);
   });
 
-  // HDD-TODO #203 — a mobile chip filter narrows the row set "select all"
+  // HDD-TODO #143 — a mobile chip filter narrows the row set "select all"
   // is computed from *before* it reaches these helpers (ReviewTable passes
   // `visiblePending`, not the full `pending` array); this pins the
   // downstream half of that rule, that a smaller/filtered `rows` list

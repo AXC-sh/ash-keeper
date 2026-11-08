@@ -53,7 +53,7 @@ export interface AutoTagRuleEventDetail {
 //
 // An ingestResolved* side is still legitimately null on some rows — a row
 // with no message type, or one whose mapping chain is broken and fails loud
-// per HDD-TODO #177 rather than falling through to a plausible default. The
+// per HDD-TODO #117 rather than falling through to a plausible default. The
 // guard is "this name didn't resolve", not "this row was redirected".
 export function requestAutoTagRule(detail: Omit<AutoTagRuleEventDetail, 'token'>) {
   if (detail.typeId === null || !detail.fromAccount || !detail.toAccount) return;
@@ -89,7 +89,7 @@ export function autoTagRuleDisabledReason(row: AutoTagRuleSourceRow | null): str
   // NOT "this row was redirected" — a manually redirected row prefills
   // fine, because ingestResolved* is the tier-0-excluded name. This is the
   // genuinely-unresolved case: a broken card/account mapping chain, which
-  // fails loud per HDD-TODO #177 rather than falling back to a plausible
+  // fails loud per HDD-TODO #117 rather than falling back to a plausible
   // default.
   if (!row.ingestResolvedFrom || !row.ingestResolvedTo) {
     return "This transaction's From or To account doesn't resolve — an auto-tag rule needs both.";

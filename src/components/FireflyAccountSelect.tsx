@@ -1,5 +1,6 @@
+import { FIREFLY_ACCOUNTS_CHANGED_EVENT } from '../lib/firefly-accounts-event.js';
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'preact/hooks';
-import { theme as antdTheme, ConfigProvider, Popover, Drawer, Tabs, Input, Empty, Tooltip } from 'antd';
+import { theme as antdTheme, ConfigProvider, Popover, Drawer, Tabs, Input, Empty, Tooltip, Select, Button } from 'antd';
 import type { InputRef } from 'antd';
 import { SearchOutlined, CloseCircleFilled, CheckOutlined, WarningOutlined } from '@ant-design/icons';
 import { createTransitionTokens } from './swap-transition.js';
@@ -10,16 +11,23 @@ import { useSwipeToClose } from './useSwipeToClose.js';
 import { CHEVRON_STROKE_COLOR } from './select-style.js';
 import { choosePanelPlacement } from './panel-placement.js';
 import { resolveMappingChain, type StoredCardMapping } from '../lib/resolve-accounts.js';
-import type { FireflyAccount } from '../lib/firefly.js';
+import type { FireflyAccount, FireflyCurrency } from '../lib/firefly.js';
+import { fireflyKind, type NewAccountSpec } from '../lib/new-account.js';
+import { indexAccountTypes, type AccountTypeIndex } from '../lib/account-kinds.js';
 
-// HDD-TODO #177 — a static From/To Account (or a card_accounts row's own
+// HDD-TODO #117 — a static From/To Account (or a card_accounts row's own
 // target) can now point at either a live Firefly account by name, or at
 // another Ashkeeper card_accounts mapping by id (resolved fresh on every
 // read via resolveMappingChain — see resolve-accounts.ts). Exactly one of
 // the two shapes below, never a plain string, everywhere this used to be
 // `value: string`.
+//
+// #259 — `create` marks a name staged for creation in Firefly (allowCreate):
+// nothing exists yet; the Edit popup's Save creates it (staged-accounts.ts).
+// #262 — `id` is the Firefly account id of a pick from the live list (absent
+// for a typed name): two accounts of different kinds may share a name.
 export type AccountFieldValue =
-  | { kind: 'firefly'; name: string }
+  | { kind: 'firefly'; name: string; id?: string; create?: NewAccountSpec }
   | { kind: 'mapping'; mappingId: number };
 
 // Item #38 — antd's default Select suffixIcon (DownOutlined) renders as a
@@ -55,7 +63,7 @@ interface Props {
   // spanning all four Firefly account categories is browsable, not just
   // searchable. Tab 1 only.
   grouped?: boolean;
-  // HDD-TODO #82 — when true, the Firefly-accounts tab also accepts a typed
+  // HDD-TODO #81 — when true, the Firefly-accounts tab also accepts a typed
   // name that isn't in the list yet, committed live as you type (matching
   // the old AutoComplete's behavior). message-types/[id].ts and
   // card-accounts.ts already store a free string on this side, and
@@ -64,14 +72,37 @@ interface Props {
   // transaction actually posts with that name). Tab 1 only — Tab 2 has no
   // free-text concept, every mapping row is a real existing card_accounts id.
   allowCustom?: boolean;
-  // HDD-TODO #177 — enables the second tab (Ashkeeper mappings, i.e.
-  // card_accounts rows for this bank). Omitted preserves the pre-#177
+  // HDD-TODO #117 — enables the second tab (Ashkeeper mappings, i.e.
+  // card_accounts rows for this bank). Omitted preserves the pre-#117
   // single-source behavior.
   showMappingTab?: boolean;
   // Required in practice whenever showMappingTab is true — scopes the Tab 2
   // GET /api/card-accounts?bank= fetch.
   bankSlug?: string;
+  // #259 — a typed name matching no Firefly account also offers "Create
+  // liability" / "Create asset account": a small form in the panel stages
+  // the account (value.create). Needs allowCustom. defaultCurrency seeds
+  // the form's Currency.
+  allowCreate?: boolean;
+  defaultCurrency?: string;
+  // #262 — why Firefly would refuse an account of this type on this field
+  // (null = accepted). A refused row (and a Create of that kind) is greyed,
+  // can't be picked, and shows the reason in a tooltip (tap on phone).
+  refusal?: (type: string, index: AccountTypeIndex) => string | null;
 }
+
+// Labels for the #259 create form; values are new-account.ts's own.
+const LIABILITY_TYPE_OPTIONS = [
+  { value: 'debt', label: 'Debt' }, { value: 'loan', label: 'Loan' }, { value: 'mortgage', label: 'Mortgage' },
+];
+const LIABILITY_DIRECTION_OPTIONS = [
+  { value: 'debit', label: 'I owe' }, { value: 'credit', label: "I'm owed" },
+];
+const ASSET_ROLE_OPTIONS = [
+  { value: 'defaultAsset', label: 'Default' }, { value: 'savingAsset', label: 'Savings' },
+  { value: 'sharedAsset', label: 'Shared' }, { value: 'cashWalletAsset', label: 'Cash wallet' },
+];
+const FORM_LABEL_STYLE: preact.JSX.CSSProperties = { display: 'block', color: 'var(--color-label)', fontSize: '0.75rem', margin: '10px 0 4px' };
 
 // Firefly's `type` attribute is finer-grained than the four categories the
 // UI groups by (loan/debt/mortgage/liability/cash/reconciliation/
@@ -95,7 +126,7 @@ const CATEGORY_ORDER = ['Asset Accounts', 'Expense Accounts', 'Revenue Accounts'
 // inside the element we measure.
 const PANEL_EDGE_SLACK_PX = 8;
 
-// HDD-TODO #332 — field + panel share one surface (FIELD_BG, antd-theme.ts):
+// HDD-TODO #202 — field + panel share one surface (FIELD_BG, antd-theme.ts):
 // clearly darker than the #1a1815 Modal it opens inside (relative luminance
 // ~0.0028 vs ~0.0092; 1.12:1), above true #000. Opaque, nothing to flatten.
 const PANEL_SURFACE = FIELD_BG;
@@ -123,14 +154,14 @@ const PANEL_GROUP_LABEL_STYLE: preact.JSX.CSSProperties = {
   padding: '0 10px',
 };
 
-// HDD-TODO #197 follow-up — keyboard navigation. `highlighted` marks the
+// HDD-TODO #137 follow-up — keyboard navigation. `highlighted` marks the
 // row the ArrowDown/ArrowUp/Enter combobox pattern (wired on the search
 // Input, see handleSearchKeyDown) currently has active — scrolled into
 // view automatically since a keyboard-driven highlight can move outside
 // the panel's own scrolled viewport (PANEL_LIST_STYLE's maxHeight/overflow)
 // with no mouse movement to naturally reveal it.
 //
-// HDD-TODO #200 — `highlighted` (keyboard/hover cursor) and `selected`
+// HDD-TODO #140 — `highlighted` (keyboard/hover cursor) and `selected`
 // (this row IS the field's current value) are two different things and now
 // look different: highlighted is a flat accent-tinted background (no
 // left-bar/box-shadow, no darker fill — the previous combination read as a
@@ -138,9 +169,13 @@ const PANEL_GROUP_LABEL_STYLE: preact.JSX.CSSProperties = {
 // the right instead, so a row can show either, neither, or both without
 // visually merging into "a card".
 function OptionRow({
-  label, sub, highlighted, selected, ambiguous, onClick,
+  label, sub, highlighted, selected, ambiguous, onClick, disabledReason, tapTooltip,
 }: {
   label: string; sub?: string; highlighted?: boolean; selected?: boolean;
+  // #262 — set: the row is Disabled (antd colorTextDisabled, no hover), can't
+  // be picked, and explains why in a tooltip; tapTooltip opens it by tap.
+  disabledReason?: string | null;
+  tapTooltip?: boolean;
   // true when another account in this same list shares the exact
   // name (a real live Firefly duplicate, e.g. two accounts both named "Cash
   // wallet"). AccountFieldValue stores only the account NAME for a live
@@ -150,25 +185,30 @@ function OptionRow({
   // every same-named row (confirmed live: looked like the picker "mapped to
   // two accounts"), an ambiguous+selected row gets a distinct warning marker
   // instead, so the picker is honest about what it does and doesn't know.
+  // #262: a pick from the list now carries the account id, so only a
+  // name-only value (typed, or stored before #262) is ambiguous.
   ambiguous?: boolean;
   onClick: () => void;
 }) {
   const [hover, setHover] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const { token } = antdTheme.useToken();
   useEffect(() => {
     if (highlighted) ref.current?.scrollIntoView({ block: 'nearest' });
   }, [highlighted]);
-  return (
+  const row = (
     <div
       ref={ref}
       role="option"
       aria-selected={highlighted}
+      aria-disabled={disabledReason ? true : undefined}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      onClick={onClick}
+      onClick={disabledReason ? undefined : onClick}
       style={{
         ...PANEL_OPTION_STYLE,
-        background: highlighted || hover ? 'rgba(192,109,20,0.14)' : 'transparent',
+        ...(disabledReason ? { color: token.colorTextDisabled, cursor: 'not-allowed' } : {}),
+        background: !disabledReason && (highlighted || hover) ? 'rgba(192,109,20,0.14)' : 'transparent',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
       }}
     >
@@ -184,9 +224,12 @@ function OptionRow({
       {selected && !ambiguous && <CheckOutlined style={{ color: 'var(--color-ember)', fontSize: '12px', flexShrink: 0 }} />}
     </div>
   );
+  return disabledReason
+    ? <Tooltip title={disabledReason} trigger={tapTooltip ? 'click' : 'hover'} placement="top">{row}</Tooltip>
+    : row;
 }
 
-// HDD-TODO #177 — trigger + panel architecture, not "two Selects side by
+// HDD-TODO #117 — trigger + panel architecture, not "two Selects side by
 // side under Tabs": FireflyAccountSelect renders a single trigger control
 // (looks like the old Select, shows the current value's resolved display
 // label) and opens a picker panel on click/tap. The panel's content is one
@@ -196,7 +239,7 @@ function OptionRow({
 // branch and the mobile Drawer branch below (antd-modal-mobile-bottom-sheet
 // skill's "factor body into a shared variable" rule).
 export function FireflyAccountSelect({
-  value, onChange, placeholder, style, types, grouped, allowCustom, showMappingTab, bankSlug, id,
+  value, onChange, placeholder, style, types, grouped, allowCustom, showMappingTab, bankSlug, id, allowCreate, defaultCurrency, refusal,
 }: Props) {
   const isMobile = useIsMobile();
   const fontSizePx = useFontSizePx();
@@ -208,14 +251,14 @@ export function FireflyAccountSelect({
   // every keystroke. Memoized so it's stable across renders that don't
   // actually change the font size.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
-  // HDD-TODO #332 — the border a focused/open antd Select draws: its
+  // HDD-TODO #202 — the border a focused/open antd Select draws: its
   // activeBorderColor is the DERIVED colorPrimary (darkAlgorithm turns the
   // #c06d14 seed into #a66014), so read it from antd instead of hardcoding.
   // antd's 2px activeShadow glow is deliberately not used: a glow on the field
   // and another on the panel would each draw across the seam.
   const activeBorder = useMemo(() => antdTheme.getDesignToken(theme).colorPrimary, [theme]);
   const [open, setOpen] = useState(false);
-  // HDD-TODO #332 — "visually open": the field + panel are ONE shape, so the
+  // HDD-TODO #202 — "visually open": the field + panel are ONE shape, so the
   // field keeps its open geometry (square attached corners, transparent seam
   // side) until the panel's close motion has really finished, not the instant
   // `open` goes false. Ends on Popover's afterOpenChange(false) (rc-trigger's
@@ -251,16 +294,16 @@ export function FireflyAccountSelect({
   }, [shapeOpen]);
   useEffect(() => () => { shapeTokens.cancelAll(); if (shapeTimer.current !== null) clearTimeout(shapeTimer.current); }, []);
   const swipeScopeClass = useSwipeToClose(isMobile && open, () => setOpen(false));
-  // HDD-TODO #198 — local hover/pressed tracking for the trigger's own
+  // HDD-TODO #138 — local hover/pressed tracking for the trigger's own
   // subtler treatment, see triggerStyle's comment below.
   const [triggerHover, setTriggerHover] = useState(false);
   const [triggerPressed, setTriggerPressed] = useState(false);
-  // HDD-TODO #200 follow-up — #198 excluded the whole trigger <button> from
+  // HDD-TODO #140 follow-up — #138 excluded the whole trigger <button> from
   // global.css's blanket hover-invert rule (correct at the button's own
   // size), but that took the little clear ("x") icon's hover feedback with
   // it — it's not its own <button>, just an icon inside this one, so it
   // never had independent hover styling to begin with. Give it the same
-  // circular light-fill treatment #199 gave .ant-picker-clear, scoped to
+  // circular light-fill treatment #139 gave .ant-picker-clear, scoped to
   // just this icon rather than the whole field.
   const [clearHover, setClearHover] = useState(false);
   // Fix 3 (2026-08) — same JS-driven pattern as triggerPressed above: this
@@ -269,7 +312,7 @@ export function FireflyAccountSelect({
   // rule was added.
   const [clearPressed, setClearPressed] = useState(false);
 
-  // HDD-TODO #200 — the desktop popover panel used to have its own fixed
+  // HDD-TODO #140 — the desktop popover panel used to have its own fixed
   // width (320/360px) independent of the trigger field's actual width. A
   // one-shot measurement taken only at open time (the first attempt at this
   // fix) went stale whenever the trigger's real width differed from that
@@ -283,7 +326,7 @@ export function FireflyAccountSelect({
   // the rendered panel wider than that measured width regardless of what's
   // inside it.
   const triggerRef = useRef<HTMLButtonElement>(null);
-  // Desktop Popover's getPopupContainer target (see the #197 comment below)
+  // Desktop Popover's getPopupContainer target (see the #137 comment below)
   // — a div this component owns and controls the position of, rather than
   // the caller's own wrapping element (whose `position` this component has
   // no say over).
@@ -293,10 +336,20 @@ export function FireflyAccountSelect({
   const [accounts, setAccounts] = useState<FireflyAccount[] | null>(null);
   const [accountsError, setAccountsError] = useState<string | null>(null);
   const [fireflySearch, setFireflySearch] = useState('');
+  // #259 — the create form shown in Tab 1 instead of the list (null = list),
+  // and the currency codes it offers (fetched the first time it opens).
+  const [creating, setCreating] = useState<({ name: string } & NewAccountSpec) | null>(null);
+  const [currencies, setCurrencies] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!creating || currencies) return;
+    fetch('/api/firefly-currencies')
+      .then(async (r) => setCurrencies(r.ok ? (await r.json() as FireflyCurrency[]).map((c) => c.code) : []))
+      .catch(() => setCurrencies([]));
+  }, [creating !== null]);
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/firefly-accounts')
+    const load = () => fetch('/api/firefly-accounts')
       .then(async (res) => {
         if (cancelled) return;
         if (!res.ok) {
@@ -307,7 +360,10 @@ export function FireflyAccountSelect({
         setAccounts(await res.json());
       })
       .catch((err) => { if (!cancelled) setAccountsError(String(err)); });
-    return () => { cancelled = true; };
+    load();
+    // #267 — an account created elsewhere (another popup's Save) shows up here too.
+    window.addEventListener(FIREFLY_ACCOUNTS_CHANGED_EVENT, load);
+    return () => { cancelled = true; window.removeEventListener(FIREFLY_ACCOUNTS_CHANGED_EVENT, load); };
   }, []);
 
   // Tab 2's own independent fetch — degrades separately from Tab 1's
@@ -341,7 +397,7 @@ export function FireflyAccountSelect({
     return () => { cancelled = true; };
   }, [showMappingTab, bankSlug]);
 
-  // HDD-TODO #197 follow-up — the option list is a bespoke div/OptionRow
+  // HDD-TODO #137 follow-up — the option list is a bespoke div/OptionRow
   // list (not a native <select>), so ArrowDown/ArrowUp/Enter need to be
   // implemented by hand rather than coming for free. Tracked as a plain
   // index into whichever tab's currently-filtered list is active — reset
@@ -360,6 +416,7 @@ export function FireflyAccountSelect({
     if (!open) return;
     setFireflySearch(allowCustom && value?.kind === 'firefly' ? value.name : '');
     setMappingSearch('');
+    setCreating(null);
     setActiveTab(showMappingTab && value?.kind === 'mapping' ? 'mapping' : 'firefly');
   }, [open]);
 
@@ -379,10 +436,19 @@ export function FireflyAccountSelect({
   const accountsDisabled = accountsError !== null || accounts === null;
   const mappingsDisabled = mappingsError !== null || mappings === null;
 
-  function selectFirefly(name: string) {
-    onChange(name ? { kind: 'firefly', name } : null);
+  // #262 — built once per accounts fetch for the refusal callback.
+  const kindIndex = useMemo(() => (accounts ? indexAccountTypes(accounts) : null), [accounts]);
+  const refusalOf = (type: string) => (refusal && kindIndex ? refusal(type, kindIndex) : null);
+  const createType = (kind: NewAccountSpec['kind']) => (kind === 'liability' ? 'liabilities' : 'asset');
+
+  function selectFirefly(a: FireflyAccount) {
+    onChange({ kind: 'firefly', name: a.name, id: a.id });
     setOpen(false);
   }
+  // #262 — a value carrying an id marks only that account; a name-only value
+  // marks every account with the name (it can't tell them apart).
+  const isSelected = (a: FireflyAccount) => value?.kind === 'firefly' && (value.id ? value.id === a.id : value.name === a.name);
+  const pickedById = value?.kind === 'firefly' && !!value.id;
   function selectMapping(id: number) {
     onChange({ kind: 'mapping', mappingId: id });
     setOpen(false);
@@ -448,6 +514,33 @@ export function FireflyAccountSelect({
     ? CATEGORY_ORDER.flatMap((label) => filteredFirefly.filter((a) => categoryLabel(a.type) === label))
     : filteredFirefly;
 
+  // #259 — "Create …" entries, after the list. #262: a same-named account is
+  // allowed only beside an expense/revenue (case-insensitive), so an asset or
+  // liability of that name hides both kinds — no asset/liability twins.
+  const typedName = fireflySearch.trim();
+  const nameIsYours = !!accounts?.some((a) => ['asset', 'liability'].includes(fireflyKind(a.type))
+    && a.name.trim().toLowerCase() === typedName.toLowerCase());
+  const createKinds: NewAccountSpec['kind'][] = allowCreate && typedName && accounts && !nameIsYours
+    ? ['liability', 'asset']
+    : [];
+  function startCreate(kind: NewAccountSpec['kind']) {
+    // Reopening a staged pick of the same kind shows what was staged.
+    const prev = value?.kind === 'firefly' && value.create?.kind === kind && value.name === typedName ? value.create : null;
+    const currency = defaultCurrency ?? '';
+    setCreating({
+      name: typedName,
+      ...(prev ?? (kind === 'liability'
+        ? { kind, liabilityType: 'debt', direction: 'debit', currency }
+        : { kind, role: 'defaultAsset', currency })),
+    });
+  }
+  function commitCreate() {
+    if (!creating) return;
+    const { name, ...spec } = creating;
+    onChange({ kind: 'firefly', name, create: spec as NewAccountSpec });
+    setOpen(false);
+  }
+
   // ─── Tab 2: Ashkeeper card_accounts mappings ──────────────────────────
   const mappingNeedle = mappingSearch.trim().toLowerCase();
   const orderedMapping = (mappings ?? [])
@@ -457,7 +550,7 @@ export function FireflyAccountSelect({
       return !mappingNeedle || hay.includes(mappingNeedle);
     });
 
-  // HDD-TODO #234 / #318 — which side of the trigger the desktop panel
+  // HDD-TODO #165 / #188 — which side of the trigger the desktop panel
   // opens on is decided here, not by antd's own autoAdjustOverflow (which
   // is switched off on the Popover below). Read the long comment above the
   // Popover before changing any of this; the short version is that
@@ -532,7 +625,7 @@ export function FireflyAccountSelect({
   // effect's `[]` deps meant it never reran to reattach to the NEW button,
   // so the observer stayed watching a detached node forever — frozen at
   // whatever (often near-zero, pre-layout) width it caught before that
-  // first remount. HDD-TODO #318 removed that `key` (and with it the
+  // first remount. HDD-TODO #188 removed that `key` (and with it the
   // remount), so the trigger button now keeps its identity for the whole
   // life of the component — but it is still rendered by one of two
   // branches (mobile Drawer vs. desktop Popover), so this stays keyed on
@@ -552,7 +645,7 @@ export function FireflyAccountSelect({
     return () => observer.disconnect();
   }, [isMobile]);
 
-  // HDD-TODO #197 follow-up — the option list has no native <select>
+  // HDD-TODO #137 follow-up — the option list has no native <select>
   // keyboard handling to fall back on, so ArrowDown/ArrowUp move
   // highlightedIndex and Enter commits whatever's currently highlighted
   // (falling back to just closing the panel when nothing's highlighted —
@@ -561,17 +654,24 @@ export function FireflyAccountSelect({
   // case beyond dismissing the panel).
   function handleSearchKeyDown(e: KeyboardEvent, tab: 'firefly' | 'mapping') {
     const list = tab === 'firefly' ? orderedFirefly : orderedMapping;
+    const total = list.length + (tab === 'firefly' ? createKinds.length : 0);
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (list.length > 0) setHighlightedIndex((i) => Math.min(i + 1, list.length - 1));
+      if (total > 0) setHighlightedIndex((i) => Math.min(i + 1, total - 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (list.length > 0) setHighlightedIndex((i) => Math.max(i - 1, 0));
     } else if (e.key === 'Enter') {
       e.preventDefault();
+      if (tab === 'firefly' && highlightedIndex >= list.length && createKinds[highlightedIndex - list.length]) {
+        const kind = createKinds[highlightedIndex - list.length];
+        if (!refusalOf(createType(kind))) startCreate(kind);
+        return;
+      }
       const item = list[highlightedIndex];
       if (!item) { setOpen(false); return; }
-      if (tab === 'firefly') selectFirefly((item as FireflyAccount).name);
+      if (tab === 'firefly' && refusalOf((item as FireflyAccount).type)) return; // greyed: not pickable
+      if (tab === 'firefly') selectFirefly(item as FireflyAccount);
       else selectMapping((item as { m: StoredCardMapping }).m.id);
     } else if (e.key === 'Escape') {
       e.preventDefault();
@@ -579,14 +679,59 @@ export function FireflyAccountSelect({
     }
   }
 
+  function renderCreateForm(c: { name: string } & NewAccountSpec) {
+    const set = (patch: Record<string, string>) => setCreating((prev) => prev && ({ ...prev, ...patch } as typeof prev));
+    const currencyOptions = [...new Set([c.currency, ...(currencies ?? [])].filter(Boolean))].map((code) => ({ value: code, label: code }));
+    return (
+      <div data-testid="account-create-form">
+        <div style={{ fontSize: '0.875rem', color: 'var(--color-text)', overflowWrap: 'anywhere' }}>
+          {c.kind === 'liability' ? 'New liability' : 'New asset account'} "<span dir="auto">{c.name}</span>"
+        </div>
+        {c.kind === 'liability' ? (
+          <>
+            <label style={FORM_LABEL_STYLE}>Type</label>
+            <Select aria-label="Type" style={{ width: '100%' }} value={c.liabilityType} options={LIABILITY_TYPE_OPTIONS} onChange={(v: string) => set({ liabilityType: v })} />
+            <label style={FORM_LABEL_STYLE}>Direction</label>
+            <Select aria-label="Direction" style={{ width: '100%' }} value={c.direction} options={LIABILITY_DIRECTION_OPTIONS} onChange={(v: string) => set({ direction: v })} />
+          </>
+        ) : (
+          <>
+            <label style={FORM_LABEL_STYLE}>Role</label>
+            <Select aria-label="Role" style={{ width: '100%' }} value={c.role} options={ASSET_ROLE_OPTIONS} onChange={(v: string) => set({ role: v })} />
+          </>
+        )}
+        <label style={FORM_LABEL_STYLE}>Currency</label>
+        <Select aria-label="Currency" style={{ width: '100%' }} value={c.currency || undefined} placeholder="Currency" options={currencyOptions} onChange={(v: string) => set({ currency: v })} />
+        <div style={{ color: 'var(--color-muted)', fontSize: '0.75rem', marginTop: '10px' }}>
+          {c.kind === 'liability' ? 'Starting debt: 0 — this transaction creates the debt' : 'Starting balance: 0'}
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' }}>
+          <Button onClick={() => setCreating(null)}>Cancel</Button>
+          <Button type="primary" disabled={!c.currency} onClick={commitCreate}>Create</Button>
+        </div>
+      </div>
+    );
+  }
+
   function renderFireflyTab() {
+    if (creating) return renderCreateForm(creating);
+    const createRows = createKinds.map((kind, i) => (
+      <OptionRow
+        key={`create-${kind}`}
+        label={kind === 'liability' ? `＋ Create liability "${typedName}"` : `＋ Create asset account "${typedName}"`}
+        highlighted={orderedFirefly.length + i === highlightedIndex}
+        onClick={() => startCreate(kind)}
+        disabledReason={refusalOf(createType(kind))}
+        tapTooltip={isMobile}
+      />
+    ));
     let listContent: preact.VNode;
     if (accountsError) {
       listContent = <Empty description={`Firefly not reachable — ${accountsError}`} image={Empty.PRESENTED_IMAGE_SIMPLE} />;
     } else if (accounts === null) {
       listContent = <Empty description="Loading accounts…" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
     } else if (orderedFirefly.length === 0) {
-      listContent = <Empty description="No matching accounts" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+      listContent = createRows.length ? <></> : <Empty description="No matching accounts" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
     } else if (grouped) {
       listContent = (
         <>
@@ -601,10 +746,12 @@ export function FireflyAccountSelect({
                     key={a.id}
                     label={a.name}
                     sub={(fireflyNameCounts.get(a.name) ?? 0) > 1 ? `#${a.id}` : undefined}
-                    ambiguous={(fireflyNameCounts.get(a.name) ?? 0) > 1}
+                    ambiguous={!pickedById && (fireflyNameCounts.get(a.name) ?? 0) > 1}
                     highlighted={orderedFirefly.indexOf(a) === highlightedIndex}
-                    selected={value?.kind === 'firefly' && value.name === a.name}
-                    onClick={() => selectFirefly(a.name)}
+                    selected={isSelected(a)}
+                    onClick={() => selectFirefly(a)}
+                    disabledReason={refusalOf(a.type)}
+                    tapTooltip={isMobile}
                   />
                 ))}
               </div>
@@ -619,10 +766,12 @@ export function FireflyAccountSelect({
               key={a.id}
               label={a.name}
               sub={(fireflyNameCounts.get(a.name) ?? 0) > 1 ? `#${a.id}` : undefined}
-              ambiguous={(fireflyNameCounts.get(a.name) ?? 0) > 1}
+              ambiguous={!pickedById && (fireflyNameCounts.get(a.name) ?? 0) > 1}
               highlighted={i === highlightedIndex}
-              selected={value?.kind === 'firefly' && value.name === a.name}
-              onClick={() => selectFirefly(a.name)}
+              selected={isSelected(a)}
+              onClick={() => selectFirefly(a)}
+              disabledReason={refusalOf(a.type)}
+              tapTooltip={isMobile}
             />
           ))}
         </>
@@ -642,7 +791,7 @@ export function FireflyAccountSelect({
           disabled={accountsDisabled}
           dir="auto"
         />
-        <div style={PANEL_LIST_STYLE}>{listContent}</div>
+        <div style={PANEL_LIST_STYLE}>{listContent}{createRows}</div>
       </div>
     );
   }
@@ -724,6 +873,15 @@ export function FireflyAccountSelect({
         {displayLabel || placeholderText}
       </span>
       <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+        {value?.kind === 'firefly' && value.create && (
+          <span
+            data-testid="account-new-marker"
+            title={`Created in Firefly as a new ${value.create.kind === 'liability' ? 'liability' : 'asset account'} when you save`}
+            style={{ color: 'var(--color-ember)', border: '1px solid currentColor', borderRadius: '4px', fontSize: '0.7rem', lineHeight: 1.3, padding: '0 4px' }}
+          >
+            new
+          </span>
+        )}
         {value && (
           <span
             onClick={handleClear}
@@ -751,7 +909,7 @@ export function FireflyAccountSelect({
     </>
   );
 
-  // HDD-TODO #198 — this trigger is a plain <button>, so without an
+  // HDD-TODO #138 — this trigger is a plain <button>, so without an
   // explicit exclusion it would inherit global.css's blanket
   // button:not(.ant-btn):hover rule: a full opaque #e8dfd0 background swap,
   // !important. That rule exists for small icon-only affordances (see its
@@ -805,7 +963,7 @@ export function FireflyAccountSelect({
     // the list, so the attached-side corners never animate.
     transition: !shapeOpen && fxOn ? 'background-color 120ms ease, border-color 120ms ease' : 'none',
     // No press transform: this trigger always opens the picker, and a 3% scale
-    // pulse before the panel appeared read as jarring (#332). The press cue is
+    // pulse before the panel appeared read as jarring (#202). The press cue is
     // the border switching to the ember colour only.
     ...style,
   };
@@ -877,8 +1035,8 @@ export function FireflyAccountSelect({
         // caller's own wrapping element to happen to have one.
         <div ref={popupContainerRef} style={{ position: 'relative', width: '100%' }}>
           {/*
-            HDD-TODO #318 — there used to be a `key={popoverSizeBucket}`
-            here, #234's fix for the panel staying stuck above the trigger
+            HDD-TODO #188 — there used to be a `key={popoverSizeBucket}`
+            here, #165's fix for the panel staying stuck above the trigger
             after a search narrowed a long list back down. Do not put it
             back. It worked by making Preact tear down and rebuild this
             whole subtree whenever the filtered result count crossed ~6
@@ -888,7 +1046,7 @@ export function FireflyAccountSelect({
             focus was silently dropped (fast-typing "abdul" into a 113-
             account list reliably left the field at "abd").
 
-            What #234 was actually working around, read out of
+            What #165 was actually working around, read out of
             @rc-component/trigger 3.9.1's source: alignment is NOT the
             problem — the popup element is ResizeObserved
             (trigger/es/Popup/index.js) and onAlign() does re-run on every
@@ -931,7 +1089,7 @@ export function FireflyAccountSelect({
             trigger="click"
             placement={desktopPlacement}
             autoAdjustOverflow={false}
-            // HDD-TODO #200 — the default arrow (pointer tail) plus its
+            // HDD-TODO #140 — the default arrow (pointer tail) plus its
             // built-in offset left a gap and a triangle above the panel,
             // reading as floating rather than attached to the field. Drop the
             // arrow so the panel sits flush against the trigger's bottom
@@ -941,7 +1099,7 @@ export function FireflyAccountSelect({
             // 1px ring (boxShadowSecondary) then lands exactly on the trigger's
             // own border row, so the seam is a single 1px line, not two.
             align={{ offset: [0, 0] }}
-            // HDD-TODO #332 — the panel grows out of the field. Popover forwards
+            // HDD-TODO #202 — the panel grows out of the field. Popover forwards
             // `motion.motionName` (antd/es/popover/index.js) to rc-trigger, which
             // puts <name>-enter/-enter-active/-leave/-leave-active on the popup
             // root; global.css's .ak-expand-* rules (clip-path from the attached
@@ -949,15 +1107,15 @@ export function FireflyAccountSelect({
             // placement; nothing remounts, so the search input keeps focus.
             motion={{ motionName: desktopPlacement === 'topLeft' ? 'ak-expand-up' : 'ak-expand-down' }}
             content={panelBody}
-            // HDD-TODO #332 — elevation. Popover's own shadow is the root's
+            // HDD-TODO #202 — elevation. Popover's own shadow is the root's
             // `filter: dropShadowPopover`, which antd-theme.ts collapses to a
-            // 1px hairline (HDD-TODO #187) — right for a Tooltip, but it left
+            // 1px hairline (HDD-TODO #127) — right for a Tooltip, but it left
             // this panel (same #1a1815 colorBgElevated as the Modal behind it)
             // with no depth cue, i.e. flat. The Select/AutoComplete/Dropdown
             // panels beside it use boxShadowSecondary (hairline ring + soft
             // ambient layer), so give this panel that exact token on its
             // container and switch the root filter off — keeping both would
-            // stack two rings, the #187 symptom.
+            // stack two rings, the #127 symptom.
             styles={{
               content: { padding: 0 },
               root: { filter: 'none' },
@@ -991,7 +1149,7 @@ export function FireflyAccountSelect({
                 borderRadius: desktopPlacement === 'topLeft' ? '4px 4px 0 0' : '0 0 4px 4px',
               },
             }}
-            // HDD-TODO #197 — when this control is opened inside an antd Modal
+            // HDD-TODO #137 — when this control is opened inside an antd Modal
             // (the Edit-extracted-fields popup), Popover's default portal
             // target is document.body — a DOM sibling of the Modal's own
             // portal, not a descendant of it. The Modal's focus-trap treats

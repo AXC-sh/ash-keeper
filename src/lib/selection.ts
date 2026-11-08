@@ -1,5 +1,5 @@
 // Pure "select all" tri-state logic for ReviewTable's mobile card view
-// (HDD-TODO #31/#188/#203/#241). Extracted out of ReviewTable.tsx so it can
+// (HDD-TODO #30/#128/#143/#172). Extracted out of ReviewTable.tsx so it can
 // be unit-tested without mounting an antd Table/MobileCardList — the
 // component itself only ever calls these three functions with the row/id
 // data it already has.
@@ -9,7 +9,7 @@ export interface Selectable {
 }
 
 /** The ids a "select all" gesture is allowed to touch: every row in `rows`
- *  (already narrowed to whatever's visible — HDD-TODO #203, a mobile chip
+ *  (already narrowed to whatever's visible — HDD-TODO #143, a mobile chip
  *  filter shrinks this) whose own checkbox isn't disabled. */
 export function computeSelectableIds<T extends Selectable>(
   rows: T[],

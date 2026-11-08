@@ -2,16 +2,16 @@ import Database from 'better-sqlite3';
 import { resolve } from 'node:path';
 
 // Hostnames the app is actually served from. No real hostname is hardcoded
-// here (HDD-TODO #125) — this file ships in the public repo, so a project
+// here (HDD-TODO #89) — this file ships in the public repo, so a project
 // owner's personal domain baked in here would leak to every clone and
 // would be wrong for everyone else's deployment anyway. Instead: an
 // `ALLOWED_HOSTS` env var (set once, before the process starts — the same
 // tier as DATABASE_PATH) merged with whatever's been added via Settings
-// (settings.extraAllowedHosts, HDD-TODO #89) at runtime without a
-// redeploy. Both are merged in once at module load, same as the rest of
-// this file's values. A Settings change to the extra-hosts list only takes
-// effect after the process restarts (see /api/system/restart); this module
-// never re-reads either source after the first read.
+// (settings.extraAllowedHosts, HDD-TODO #88) at runtime without a
+// redeploy. Both are merged in at module load. The CSRF set is also refreshed
+// live by refreshAllowedHosts() when Settings saves the list (HDD-TODO #254);
+// Vite's dev-server allowedHosts (TUNNEL_HOSTNAMES) is read once at startup
+// and only changes after a restart (IPs are never subject to it).
 //
 // Consumed by two separate checks that both need the merged list:
 //  - astro.config.mjs's vite.server.allowedHosts (dev-server DNS-rebinding
@@ -87,3 +87,12 @@ export const TUNNEL_HOSTNAMES = [...readEnvAllowedHosts(), ...readExtraAllowedHo
 // Hostnames allowed to originate a state-changing request, including
 // local dev access that bypasses the tunnel entirely.
 export const CSRF_ALLOWED_HOSTNAMES = new Set([...TUNNEL_HOSTNAMES, 'localhost', '127.0.0.1']);
+
+// HDD-TODO #254 — called by POST /api/settings after saving extraAllowedHosts so
+// a newly added host passes the CSRF check at once (it used to be refused until
+// a restart, including the Restart button's own POST). Mutates the exported Set
+// in place so src/middleware.ts's import keeps working; env hosts are kept.
+export function refreshAllowedHosts(extraHosts: string[]): void {
+  CSRF_ALLOWED_HOSTNAMES.clear();
+  for (const h of [...readEnvAllowedHosts(), ...extraHosts, 'localhost', '127.0.0.1']) CSRF_ALLOWED_HOSTNAMES.add(h);
+}

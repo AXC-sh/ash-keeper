@@ -213,7 +213,7 @@ function fieldPattern(field: FieldName, text: string, currencyNames: string[] = 
 
     case 'currency':
       // 3-letter ISO code → general pattern; a known currency name (from the
-      // user-editable currency_overrides registry, HDD-TODO #159/currency
+      // user-editable currency_overrides registry, HDD-TODO #99/currency
       // overrides feature) → alternation across all known names, same shape
       // as inferDatePattern's ARABIC_MONTH_ALT below; otherwise escape the
       // literal (an unrecognized non-ISO string — same fallback as before).
@@ -265,7 +265,7 @@ function fieldPattern(field: FieldName, text: string, currencyNames: string[] = 
     // here regardless of what literal text follows in the pattern —
     // backtracking shrinks the match to let any trailing literal match,
     // the same way it already does for the fixed-width digit fields.
-    // (HDD-TODO #37) — this field was called 'merchant', now 'to_account';
+    // (HDD-TODO #36) — this field was called 'merchant', now 'to_account';
     // same free-text pattern, still typically a merchant/payee name.
     case 'to_account':
       return '.+';
@@ -292,7 +292,7 @@ function accountPattern(text: string): string {
 }
 
 // Levantine Arabic month names (Example Bank Jordan SMS templates use these,
-// not the numeric or Latin-abbreviation forms) — HDD-TODO #155. Kept as its
+// not the numeric or Latin-abbreviation forms) — HDD-TODO #95. Kept as its
 // own copy rather than importing firefly.ts's ARABIC_MONTH_NUM (this file
 // only needs the name list for a regex alternation, not the name→number
 // mapping, and the two files don't otherwise share lookup tables — same
@@ -320,7 +320,7 @@ function inferDatePattern(text: string): string {
   // for the user to work around from the UI alone.
   if (/^\d{2}-[A-Za-z]{3}-\d{4}$/.test(text)) return '\\d{2}-[A-Za-z]{3}-\\d{4}';
   // dd-<Arabic month name>-yyyy, e.g. "25-تموز-2031" — Example Bank Jordan SMS
-  // date format (HDD-TODO #155). Same failure class as dd-Mon-yyyy above:
+  // date format (HDD-TODO #95). Same failure class as dd-Mon-yyyy above:
   // the numeric-only fallback below can't match Arabic letters at all,
   // producing a permanently non-matching capture group. Built as an
   // alternation of the known month names (not a literal-escape of just the

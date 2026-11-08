@@ -16,7 +16,7 @@ export interface NotificationItem {
   // tag would (ApiCallModal). A live function reference, not serialized
   // data — notify.ts and NotificationHost run in the same browser context.
   onClick?: () => void;
-  // HDD-TODO #359 — optional separate button (e.g. "Open Settings" on a
+  // HDD-TODO #229 — optional separate button (e.g. "Open Settings" on a
   // Firefly 401). Independent of onClick: its click never reaches it.
   action?: ToastAction;
 }

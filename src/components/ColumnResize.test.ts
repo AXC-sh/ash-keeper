@@ -2,20 +2,20 @@ import { describe, it, expect } from 'vitest';
 import { withColumnResize, type ColumnResizeOptions } from './ColumnResize.js';
 import { widthsAfterResetToDefault } from '../lib/column-resize.js';
 
-// HDD-TODO #326 — a column with no stored width, present in every fixture
+// HDD-TODO #196 — a column with no stored width, present in every fixture
 // below that also passes a `widths` entry. Its only job is to keep that
 // fixture's table on `table-layout: auto`: the auto -> fixed switchover is
 // triggered by a stored width existing for EVERY column, so a one-column
 // fixture with one stored width is a switched table, which is not what
-// these pre-#326 cases were written to exercise. The switched path has its
+// these pre-#196 cases were written to exercise. The switched path has its
 // own describe block at the bottom of this file.
 const UNTOUCHED = { title: 'Date / Time', key: 'dateTime', width: 100 };
 
-// HDD-TODO #324 follow-up — the Actions column (fixed: 'right', a row of
-// functional buttons) is a regression #324's own fix made reachable: it
-// was never excluded from resize, and before #324 the plateau bug being
+// HDD-TODO #194 follow-up — the Actions column (fixed: 'right', a row of
+// functional buttons) is a regression #194's own fix made reachable: it
+// was never excluded from resize, and before #194 the plateau bug being
 // fixed incidentally kept it from actually shrinking. Once both halves of
-// #324 worked, dragging its handle down would hard-clip Approve/Reject/⋮
+// #194 worked, dragging its handle down would hard-clip Approve/Reject/⋮
 // — ellipsis does nothing to button elements. Fixed by excluding `key:
 // 'actions'` in the shared `isExcluded()` predicate (one rule, not four
 // per-table `excludeKeys` sets — same reasoning #23's own `newArrival`/
@@ -32,7 +32,7 @@ describe('withColumnResize exclusions', () => {
 
   it('leaves an actions-shaped column untouched — identity, no resize wiring', () => {
     const actionsColumn = { title: 'Actions', key: 'actions', fixed: 'right' as const, width: 320 };
-    // HDD-TODO #326 — a second, never-resized column keeps this fixture on
+    // HDD-TODO #196 — a second, never-resized column keeps this fixture on
     // `table-layout: auto` (coverage of ALL columns is what switches a
     // table to `fixed`, where an excluded column DOES get an explicit
     // width — asserted in its own describe block below). Without it, a
@@ -65,7 +65,7 @@ describe('withColumnResize exclusions', () => {
   });
 });
 
-// HDD-TODO #327 (finding 3) — a persisted width is never re-clamped to the
+// HDD-TODO #197 (finding 3) — a persisted width is never re-clamped to the
 // CURRENT floor. Repro from the ticket: drag Status to the 56px floor at
 // 16px row padding, then switch row spacing to a setting whose floor is
 // larger (72px at 24px padding) — the stored 56 survived unclamped, leaving
@@ -104,10 +104,10 @@ describe('withColumnResize re-clamps a persisted width to the current floor', ()
   });
 });
 
-// HDD-TODO #326 — Status/Amount's rendered width plateaued well above the
+// HDD-TODO #196 — Status/Amount's rendered width plateaued well above the
 // stored floor because table-layout:auto sizes a column off whichever
 // descendant box owns the unbreakable content, and an ancestor <td>'s own
-// `overflow: hidden` (#324 half 2) doesn't retroactively shrink that
+// `overflow: hidden` (#194 half 2) doesn't retroactively shrink that
 // descendant. Fix is a CSS class (`.ak-col-resized`, global.css) that
 // relaxes descendants' min-width/overflow — gated here at the onCell/
 // onHeaderCell level, identically to shrinkStyle's own existing
@@ -162,7 +162,7 @@ describe('withColumnResize only applies ak-col-resized to an actually-resized co
   });
 });
 
-// HDD-TODO #326 — the auto -> fixed switchover itself. The measured plateau
+// HDD-TODO #196 — the auto -> fixed switchover itself. The measured plateau
 // that reopened this ticket (stored floor 56/64/72 vs. rendered 106/112/118
 // on Status) was not a missed selector: `scroll.x: 'max-content'` makes
 // rc-table pick `table-layout: auto`, under which a column's `width` is a
@@ -170,7 +170,7 @@ describe('withColumnResize only applies ak-col-resized to an actually-resized co
 // keeps `auto` until the first resize gesture on a table, then switches
 // THAT table to `fixed` with an explicit width for every column. These are
 // the two things most likely to break silently: seeding all columns from
-// one measurement pass, and a pre-#326 partial stored map.
+// one measurement pass, and a pre-#196 partial stored map.
 describe('withColumnResize auto -> fixed switchover', () => {
   // Review's real column shape, which is the one that exercises every case
   // at once: an icon column (title ''), hug columns (`width: 1`), two fill
@@ -199,7 +199,7 @@ describe('withColumnResize auto -> fixed switchover', () => {
     onResetWidth: () => {},
   };
 
-  it('stays on auto with a pre-#326 partial stored map — the migration case', () => {
+  it('stays on auto with a pre-#196 partial stored map — the migration case', () => {
     // A map saved before this ticket only ever held columns the user had
     // actually dragged, and could never hold `actions`/`newArrival` (the
     // old isExcluded short-circuited before storing anything), so coverage
@@ -242,7 +242,7 @@ describe('withColumnResize auto -> fixed switchover', () => {
     expect(result.selectionColumnWidth).toBe(48);
   });
 
-  it('keeps #327 floor re-clamping, in the applied width AND in the scroll.x total', () => {
+  it('keeps #197 floor re-clamping, in the applied width AND in the scroll.x total', () => {
     // Status dragged to the 16px-spacing floor, then row spacing raised to
     // 24px (floor 72). The clamp has to reach both the column and the
     // total, or the 16px difference silently lands on the elastic column.
@@ -281,7 +281,7 @@ describe('withColumnResize auto -> fixed switchover', () => {
   });
 
   it('routes double-click to a per-column reset in BOTH layout modes', () => {
-    // HDD-TODO #326, owner's revision. The earlier version of this made a
+    // HDD-TODO #196, owner's revision. The earlier version of this made a
     // switched table revert wholesale, which meant double-click did two
     // different things depending on whether the table had been resized
     // yet — and lost four deliberate widths when the user wanted to undo

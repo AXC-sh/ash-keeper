@@ -3,6 +3,7 @@ import { Tooltip, Modal, Drawer, Popover } from 'antd';
 import { EditOutlined, EyeOutlined, QuestionCircleOutlined, PlusOutlined, CloseOutlined, FileDoneOutlined, LeftOutlined } from '@ant-design/icons';
 import { buildPattern, validatePattern, isTokenField, tokenName, extractGroupBody, type Span, type FieldName, type SpanField, type DynamicTokenRef } from '../lib/regex-builder.js';
 import { FireflyAccountSelect, type AccountFieldValue } from './FireflyAccountSelect.js';
+import { idString, pickedId } from './staged-accounts.js';
 import { isPositiveDecimal } from '../lib/splits.js';
 import { useIsMobile } from './useIsMobile.js';
 import { useSwipeToClose } from './useSwipeToClose.js';
@@ -10,7 +11,7 @@ import { selectChevronStyle } from './select-style.js';
 
 interface CardMapping {
   cardLast4: string;
-  // HDD-TODO #177 — was a plain Firefly account name string; now either a
+  // HDD-TODO #117 — was a plain Firefly account name string; now either a
   // live Firefly account name or a reference to another card_accounts
   // mapping (a "chain"). Split back into accountName/targetMappingId on
   // save, see the POST /api/card-accounts call below.
@@ -20,13 +21,16 @@ interface CardMapping {
 export interface EditType {
   id: number;
   name: string;
-  direction: 'withdrawal' | 'deposit' | 'transfer';
+  direction: 'withdrawal' | 'deposit' | 'transfer' | 'dynamic';
   fromAccount: string | null;
   toAccount: string | null;
-  // HDD-TODO #177 — mutually exclusive with fromAccount/toAccount
+  // HDD-TODO #117 — mutually exclusive with fromAccount/toAccount
   // respectively (exactly one of the pair set per side).
   fromAccountMappingId: number | null;
   toAccountMappingId: number | null;
+  // #262 — Firefly ids of fromAccount/toAccount when picked from the live list.
+  fromAccountId?: number | null;
+  toAccountId?: number | null;
   descriptionTemplate: string | null;
   cardResolvesSide: 'source' | 'destination' | 'none';
   staticCurrency: string | null;
@@ -65,7 +69,7 @@ const FIELD_NAMES: FieldName[] = ['amount', 'currency', 'date', 'time', 'from_ac
 // so it makes no sense as a {field} in a description template).
 const TAGGABLE_FIELDS: SpanField[] = [...FIELD_NAMES, 'ignore'];
 
-// Exported (HDD-TODO #176) so DiagnoseMatchModal.tsx can reuse the exact
+// Exported (HDD-TODO #116) so DiagnoseMatchModal.tsx can reuse the exact
 // same human-readable field labels for its "extracted fields" grid instead
 // of inventing a second copy of this copy.
 export const FIELD_LABEL: Record<SpanField, string> = {
@@ -163,7 +167,7 @@ const LABEL_STYLE = {
 // history contains a withdrawal to a cash destination (message id 4), and
 // the owner chose full visibility over a destination-only exception.
 //
-// HDD-TODO #37 (owner-confirmed twice via AskUserQuestion) — widened so all
+// HDD-TODO #36 (owner-confirmed twice via AskUserQuestion) — widened so all
 // of asset/expense/revenue/liabilities/cash are selectable in both the
 // From and To dropdowns regardless of direction, since account resolution
 // no longer gates on a per-type resolves-side setting. Original
@@ -171,12 +175,15 @@ const LABEL_STYLE = {
 // first option stays the default/first"), with whichever of
 // asset/expense/revenue weren't already present appended in that fixed
 // order.
-const SOURCE_ACCOUNT_TYPES: Record<'withdrawal' | 'deposit' | 'transfer', string[]> = {
+// 'dynamic' (HDD-TODO #243): union of the three — every type is already offered in all three.
+const SOURCE_ACCOUNT_TYPES: Record<'withdrawal' | 'deposit' | 'transfer' | 'dynamic', string[]> = {
+  dynamic: ['asset', 'liabilities', 'cash', 'expense', 'revenue'],
   withdrawal: ['asset', 'liabilities', 'cash', 'expense', 'revenue'],
   deposit: ['revenue', 'liabilities', 'cash', 'asset', 'expense'],
   transfer: ['asset', 'liabilities', 'cash', 'expense', 'revenue'],
 };
-const DESTINATION_ACCOUNT_TYPES: Record<'withdrawal' | 'deposit' | 'transfer', string[]> = {
+const DESTINATION_ACCOUNT_TYPES: Record<'withdrawal' | 'deposit' | 'transfer' | 'dynamic', string[]> = {
+  dynamic: ['asset', 'liabilities', 'cash', 'expense', 'revenue'],
   withdrawal: ['expense', 'liabilities', 'cash', 'asset', 'revenue'],
   deposit: ['asset', 'liabilities', 'cash', 'expense', 'revenue'],
   transfer: ['asset', 'liabilities', 'cash', 'expense', 'revenue'],
@@ -259,7 +266,7 @@ function reconstructSpans(
 
 export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, onCancel, inline = false }: Props) {
   const isMobile = useIsMobile();
-  // HDD-TODO #50 — mounted only while open. Scope class applied to this
+  // HDD-TODO #49 — mounted only while open. Scope class applied to this
   // Drawer's body below so it doesn't also close a *parent* Drawer (e.g.
   // Settings) when this is opened as a nested bottom sheet on top of it.
   const swipeScopeClass = useSwipeToClose(isMobile, onCancel);
@@ -284,18 +291,18 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
   // with an explicit way back for corrections.
   const [rawEditMode, setRawEditMode] = useState(!initialSample && !editType);
   const [name, setName] = useState(editType?.name ?? '');
-  const [direction, setDirection] = useState<'withdrawal' | 'deposit' | 'transfer'>(editType?.direction ?? 'withdrawal');
-  // HDD-TODO #177 — seeded from whichever of the mapping-id/plain-string
+  const [direction, setDirection] = useState<'withdrawal' | 'deposit' | 'transfer' | 'dynamic'>(editType?.direction ?? 'withdrawal');
+  // HDD-TODO #117 — seeded from whichever of the mapping-id/plain-string
   // pair is actually set (mapping-id wins if somehow both were present,
   // matching the mutual-exclusivity the backend enforces on save).
   const [fromAccountValue, setFromAccountValue] = useState<AccountFieldValue | null>(
     editType?.fromAccountMappingId != null ? { kind: 'mapping', mappingId: editType.fromAccountMappingId }
-      : editType?.fromAccount ? { kind: 'firefly', name: editType.fromAccount }
+      : editType?.fromAccount ? { kind: 'firefly', name: editType.fromAccount, id: idString(editType.fromAccountId) }
       : null,
   );
   const [toAccountValue, setToAccountValue] = useState<AccountFieldValue | null>(
     editType?.toAccountMappingId != null ? { kind: 'mapping', mappingId: editType.toAccountMappingId }
-      : editType?.toAccount ? { kind: 'firefly', name: editType.toAccount }
+      : editType?.toAccount ? { kind: 'firefly', name: editType.toAccount, id: idString(editType.toAccountId) }
       : null,
   );
   const [descriptionTemplate, setDescriptionTemplate] = useState(editType?.descriptionTemplate ?? '');
@@ -381,7 +388,7 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
   // currencyNames list, freezing whatever currency spelling happened to be
   // in the sample as a literal instead of generalizing it into the
   // alternation the loaded registry would have produced.
-  // #335 — a valid Fixed amount lets a type save with zero tagged spans
+  // #205 — a valid Fixed amount lets a type save with zero tagged spans
   // (literal-only pattern, empty fieldMap), e.g. an eStatement SMS.
   const hasFixedAmount = staticAmount.trim() !== '' && isPositiveDecimal(staticAmount.trim());
   const builtPattern = sample && (spans.length > 0 || hasFixedAmount) && currencyOverridesLoaded ? (() => {
@@ -461,8 +468,8 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
     }
     // from_account used to mean only a masked account number (digit + no
     // letters, guarding against accidentally grabbing part of adjacent
-    // free text). HDD-TODO #37 merged the old account/merchant tags into
-    // from_account/to_account, and #152's Card Reversal type legitimately
+    // free text). HDD-TODO #36 merged the old account/merchant tags into
+    // from_account/to_account, and #92's Card Reversal type legitimately
     // tags free-text merchant/payee text (e.g. "ONLINE*PAYMENTS TEMP") as
     // from_account — so that shape restriction no longer holds and was
     // dropped here and from card-accounts.ts's POST validation together.
@@ -558,8 +565,10 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
         fieldMap: builtPattern.fieldMap,
         fromAccount: fromAccountValue?.kind === 'firefly' ? fromAccountValue.name : null,
         fromAccountMappingId: fromAccountValue?.kind === 'mapping' ? fromAccountValue.mappingId : null,
+        fromAccountId: pickedId(fromAccountValue),
         toAccount: toAccountValue?.kind === 'firefly' ? toAccountValue.name : null,
         toAccountMappingId: toAccountValue?.kind === 'mapping' ? toAccountValue.mappingId : null,
+        toAccountId: pickedId(toAccountValue),
         descriptionTemplate: descriptionTemplate || null,
         cardResolvesSide: hasCard ? cardResolvesSide : 'none',
         direction,
@@ -598,6 +607,7 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
               identifier: m.cardLast4,
               accountName: m.value!.kind === 'firefly' ? m.value!.name : null,
               targetMappingId: m.value!.kind === 'mapping' ? m.value!.mappingId : null,
+              accountId: pickedId(m.value),
             }),
           }))
         );
@@ -619,7 +629,7 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
 
   const body = (
     <>
-        {/* HDD-TODO #228 — moved above Sample SMS (was paired with Direction
+        {/* HDD-TODO #159 — moved above Sample SMS (was paired with Direction
             in the metadata grid below, which now starts with Direction
             alone — see that grid's own comment for why it doesn't need
             rebalancing beyond that). */}
@@ -680,10 +690,10 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
               dir="auto"
               rows={3}
               style={{
-                // HDD-TODO #81/revised — SMS body text uses the user's
+                // HDD-TODO #80/revised — SMS body text uses the user's
                 // chosen Arabic font (--font-arabic), not applied via
                 // --font-family app-wide.
-                ...INPUT_STYLE, fontFamily: 'var(--font-arabic), var(--font-mono, monospace), var(--font-arabic-fallback)',
+                ...INPUT_STYLE, fontFamily: 'var(--font-arabic), var(--font-mono, monospace), var(--font-arabic-fallback)', fontWeight: 'var(--font-weight-arabic, 400)',
                 resize: 'vertical', margin: '8px 0', display: 'block',
               }}
             />
@@ -836,7 +846,7 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
         <hr style={{ border: 'none', borderTop: '1px solid var(--color-border)', margin: '20px 0' }} />
 
         {/* Type metadata form */}
-        {/* HDD-TODO #51 — 'isMobile ? "1fr" : ...' alone still overflowed:
+        {/* HDD-TODO #50 — 'isMobile ? "1fr" : ...' alone still overflowed:
             grid items (like flex items) default to min-width: auto, i.e.
             they refuse to shrink below their content's min-content size. The
             From/To Account fields' FireflyAccountSelect trigger has a
@@ -858,15 +868,22 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
                 content={
                   <div style={{ maxWidth: 320, fontSize: '0.8rem', lineHeight: 1.6 }}>
                     <p style={{ margin: '0 0 8px' }}>
-                      <strong>Withdrawal:</strong> Asset to Liability, e.g., Credit-card Settlement Tx
-                      from your asset account (Current Account) to your credit card (Liability)
+                      <strong>Withdrawal:</strong> From an asset account (or a liability) to an expense
+                      account or a liability, e.g. a card payment from your current account to your
+                      credit card.
                     </p>
                     <p style={{ margin: '0 0 8px' }}>
-                      <strong>Deposit:</strong> Revenue Account to Asset / Liability Account, e.g., A
-                      Salary Transaction.
+                      <strong>Deposit:</strong> From a revenue account, or from a liability, to an asset
+                      account (or a liability), e.g. a salary.
+                    </p>
+                    <p style={{ margin: '0 0 8px' }}>
+                      <strong>Transfer:</strong> Between your asset accounts, or between your liabilities.
                     </p>
                     <p style={{ margin: 0 }}>
-                      <strong>Transfer:</strong> Between your asset and/or liability accounts.
+                      <strong>Dynamic:</strong> Ashkeeper picks one of the above from the From and To
+                      accounts: both yours → Transfer, or Withdrawal from an asset to a liability; yours
+                      → expense or a new name → Withdrawal; revenue or a new name → yours → Deposit. If
+                      neither side is yours, the message waits in Review.
                     </p>
                   </div>
                 }
@@ -882,11 +899,12 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
               <option value="withdrawal">Withdrawal</option>
               <option value="deposit">Deposit</option>
               <option value="transfer">Transfer</option>
+              <option value="dynamic">Dynamic</option>
             </select>
           </div>
           <div>
             <label style={LABEL_STYLE}>From Account</label>
-            {/* HDD-TODO #82 — allowCustom: a typed name that isn't in the
+            {/* HDD-TODO #81 — allowCustom: a typed name that isn't in the
                 Firefly list yet is accepted as-is (source_name is a free
                 string on post — see FireflyAccountSelect.tsx's own comment
                 on the prop). Firefly auto-creates the matching account type
@@ -927,7 +945,7 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
             id) last, since they're the least commonly touched. */}
 
         {/* Card resolve side — shown only when a card is tagged. HDD-TODO
-            #37 dropped the equivalent account-side control entirely: an
+            #36 dropped the equivalent account-side control entirely: an
             account tag now always resolves a fixed side (from_account ->
             source, to_account -> destination, see resolve-accounts.ts), so
             there's nothing left for this dropdown to cross-disable against. */}
@@ -1022,7 +1040,7 @@ export function TypeBuilder({ bankSlug, initialSample = '', editType, onSave, on
           </p>
         </div>
 
-        {/* HDD-TODO #335 — fallback, not an override: only used when the
+        {/* HDD-TODO #205 — fallback, not an override: only used when the
             pattern captures no Amount (e.g. an eStatement SMS that posts a
             fixed bank commission). */}
         <div style={{ marginBottom: '16px' }}>

@@ -1,4 +1,4 @@
-// HDD-TODO #172 — the `Number(params.id)` + integer/positive validation was
+// HDD-TODO #112 — the `Number(params.id)` + integer/positive validation was
 // hand-copied identically across 15 of src/pages/api/messages/[id]/*.ts
 // route files. One shared helper here, one place to fix if the validation
 // ever needs to change (e.g. a future non-numeric id scheme).

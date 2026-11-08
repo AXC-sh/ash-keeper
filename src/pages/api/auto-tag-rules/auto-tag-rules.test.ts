@@ -399,7 +399,7 @@ describe('message-type deletion cascades', () => {
   });
 });
 
-// HDD-TODO #339 — boundary checks only; behaviour is in auto-tag-posted.test.ts.
+// HDD-TODO #209 — boundary checks only; behaviour is in auto-tag-posted.test.ts.
 describe('POST /api/auto-tag-rules/apply-posted', () => {
   const applyPosted = (body: unknown) => applyPostedRoute.POST({
     request: jsonRequest('http://localhost/api/auto-tag-rules/apply-posted', 'POST', body),

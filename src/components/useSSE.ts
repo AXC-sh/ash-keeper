@@ -16,7 +16,7 @@ type Listener = (e: SSEEvent) => void;
 let sharedSource: EventSource | null = null;
 const listeners = new Set<Listener>();
 
-// HDD-TODO #212 — Astro is MPA, not SPA: every tab switch is a full page
+// HDD-TODO #152 — Astro is MPA, not SPA: every tab switch is a full page
 // navigation that tears down this module's JS realm entirely, so the
 // per-page sharing above never covers cross-navigation cleanup. The browser
 // aborting an in-flight EventSource on navigate is usually near-instant, but

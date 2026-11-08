@@ -9,8 +9,13 @@ export interface AccountResolutionType {
   fromAccount: string | null;
   toAccount: string | null;
   cardResolvesSide: 'source' | 'destination' | 'none';
-  // HDD-TODO #334 — gates the deposit-only from_account literal fallback.
-  direction: 'withdrawal' | 'deposit' | 'transfer';
+  // HDD-TODO #204 — gates the deposit-only from_account literal fallback.
+  // HDD-TODO #243 — 'dynamic' resolves like a non-deposit (no literal From):
+  // the direction is decided from these names, so they can't depend on it.
+  direction: 'withdrawal' | 'deposit' | 'transfer' | 'dynamic';
+  // #262 — Firefly ids of fromAccount/toAccount when picked from the live list.
+  fromAccountId?: number | null;
+  toAccountId?: number | null;
 }
 
 // identifier holds either a card's last 4 digits (kind='card') or a raw/
@@ -18,7 +23,7 @@ export interface AccountResolutionType {
 // in schema.ts for why the table (and this mapping shape) is shared rather
 // than split into two.
 //
-// HDD-TODO #177 — accountName widened to nullable: a row can now either
+// HDD-TODO #117 — accountName widened to nullable: a row can now either
 // point directly at a Firefly account name (accountName set) or chain to
 // another card_accounts row (targetMappingId set, only present on
 // StoredCardMapping below — a raw CardMapping handed to resolveAccounts()
@@ -31,6 +36,8 @@ export interface CardMapping {
   kind: 'card' | 'account';
   identifier: string;
   accountName: string | null;
+  // #262 — Firefly id of accountName when picked from the live list.
+  accountId?: number | null;
 }
 
 // A card_accounts row as actually stored — adds the id/targetMappingId
@@ -49,13 +56,23 @@ export interface ResolvedAccounts {
   destination: string | null;
 }
 
-// HDD-TODO #214 — a global, unscoped account_overrides row. Only the two
+// #262 — each side's Firefly id rides with the name that set it (null = post by name).
+export interface ResolvedAccountIds {
+  sourceId: number | null;
+  destinationId: number | null;
+}
+
+// HDD-TODO #154 — a global, unscoped account_overrides row. Only the two
 // fields resolveMessageAccounts actually matches/substitutes on are needed
 // here (structurally compatible with the full db.select().from(accountOverrides)
 // row shape every real caller passes, which also carries id/createdAt).
 export interface AccountOverrideRow {
+  // Present on every real DB row; optional so unit tests can pass bare pairs.
+  id?: number;
   originalAccountName: string;
   overrideAccountName: string;
+  // #262 — the target's Firefly id when it was picked from the live list.
+  overrideAccountId?: number | null;
 }
 
 // Tier "final" — applied after every existing tier (0-4), independently per
@@ -65,11 +82,13 @@ export interface AccountOverrideRow {
 // chain from an earlier tier) is passed through unchanged — there is nothing
 // to redirect. Not a competing tier: it never changes *whether* a side
 // resolved, only *what name* an already-resolved side redirects to.
-function applyAccountOverride(accountName: string | null, overrides: AccountOverrideRow[]): string | null {
+// HDD-TODO #256 — returns the matched alias row (or null) rather than the
+// redirected name, so resolveMessageAccounts can report which alias applied
+// on each side (auto-approve rules and the Review/History trail key on it).
+function findAccountOverride<O extends AccountOverrideRow>(accountName: string | null, overrides: O[]): O | null {
   if (accountName === null) return null;
   const trimmed = accountName.trim();
-  const match = overrides.find((o) => o.originalAccountName.trim() === trimmed);
-  return match ? match.overrideAccountName : accountName;
+  return overrides.find((o) => o.originalAccountName.trim() === trimmed) ?? null;
 }
 
 // Defensive guard only, not real cycle detection — card_accounts has no
@@ -89,12 +108,21 @@ const MAX_MAPPING_CHAIN_DEPTH = 10;
 // for why a broken chain fails loud instead of silently falling through
 // to a type's static fallback.
 export function resolveMappingChain(mappings: StoredCardMapping[], startId: number): string | null {
+  return finalMappingRow(mappings, startId)?.accountName ?? null;
+}
+
+// #262 — the Firefly id the chain's final row was picked with (null: none).
+export function resolveMappingChainId(mappings: StoredCardMapping[], startId: number): number | null {
+  return finalMappingRow(mappings, startId)?.accountId ?? null;
+}
+
+function finalMappingRow(mappings: StoredCardMapping[], startId: number): StoredCardMapping | null {
   let currentId: number | null = startId;
   for (let depth = 0; depth < MAX_MAPPING_CHAIN_DEPTH; depth++) {
     if (currentId === null) return null;
     const row = mappings.find((m) => m.id === currentId);
     if (!row) return null;
-    if (row.accountName !== null) return row.accountName;
+    if (row.accountName !== null) return row;
     currentId = row.targetMappingId;
   }
   return null; // depth exceeded — likely a cycle or an unreasonably long chain
@@ -111,12 +139,12 @@ export function resolveMappingChain(mappings: StoredCardMapping[], startId: numb
 // Side is now implicit in which field was tagged (from_account always
 // resolves source, to_account always resolves destination) rather than a
 // per-type accountResolvesSide dropdown (dropped in HDD-TODO
-// #37) — a type can't misconfigure the side anymore, only whether it
+// #36) — a type can't misconfigure the side anymore, only whether it
 // tags the field at all.
 //
 // Precedence per side, highest to lowest:
 //   0. a per-message manual override (manualFromAccount/manualToAccount or
-//      their *MappingId counterpart — HDD-TODO #193), set via the
+//      their *MappingId counterpart — HDD-TODO #133), set via the
 //      Edit-extracted-fields popup. Checked independently per side in
 //      resolveMessageAccounts, before any of tiers 1-4 below — see that
 //      function's own comment for the exact fall-through semantics.
@@ -124,7 +152,7 @@ export function resolveMappingChain(mappings: StoredCardMapping[], startId: numb
 //   2. from_account/to_account + a matching card_accounts row
 //   3. to_account literal fallback (only destination — only when nothing
 //      above already set it; mirrors the old extractedMerchant fallback)
-//   3b. from_account literal fallback — DEPOSITS ONLY (HDD-TODO #334): a
+//   3b. from_account literal fallback — DEPOSITS ONLY (HDD-TODO #204): a
 //      captured merchant name becomes the source, outranking the type's
 //      static fromAccount. Firefly looks a deposit's source_name up only
 //      among revenue/loan/debt/mortgage/cash accounts (never expense) and
@@ -135,15 +163,15 @@ export function resolveMappingChain(mappings: StoredCardMapping[], startId: numb
 //      resolved through a live mapping reference — see
 //      resolveEffectiveStaticAccounts)
 // After tiers 0-4 above decide a side's name, a global account_overrides
-// redirect (HDD-TODO #214) is applied as a final step — not a competing
+// redirect (HDD-TODO #154) is applied as a final step — not a competing
 // tier, a post-hoc "account X is always actually account Y" safety net that
-// applies regardless of which tier produced X. See applyAccountOverride.
+// applies regardless of which tier produced X. See findAccountOverride.
 // Outside deposits, from_account has no literal fallback (unlike to_account) — this
 // preserves a real, unexamined pre-existing gap: Cliq (type id 12)'s
 // `account` capture never actually matched a card_accounts row (different
 // masked-number digit grouping than the one mapping that exists), so its
 // source has always silently stayed on the static 'Home Account' fallback. That
-// behavior is carried forward here, not fixed — see HDD-TODO #37 report.
+// behavior is carried forward here, not fixed — see HDD-TODO #36 report.
 //
 // A mapping arg whose accountName is null (a matched row that turned out
 // to be an unresolvable chain pointer — see resolveMessageAccounts) is
@@ -158,11 +186,14 @@ export function resolveAccounts(
   cardMapping: CardMapping | undefined,
   fromAccountMapping: CardMapping | undefined,
   toAccountMapping: CardMapping | undefined,
-): ResolvedAccounts {
+): ResolvedAccounts & ResolvedAccountIds {
   let source = type.fromAccount;
   let destination = type.toAccount;
+  // #262 — every assignment below sets the side's id from the same source as its name.
+  let sourceId = type.fromAccountId ?? null;
+  let destinationId = type.toAccountId ?? null;
 
-  // HDD-TODO #161 — tier 1 (cardResolvesSide) outranks tier 2 (from_account/
+  // HDD-TODO #101 — tier 1 (cardResolvesSide) outranks tier 2 (from_account/
   // to_account tag mapping) per this function's own precedence comment
   // above. Track which side(s) tier 1 already claimed so tier 2 below only
   // fills in a side tier 1 left untouched, instead of unconditionally
@@ -171,29 +202,33 @@ export function resolveAccounts(
   let destinationClaimedByCard = false;
 
   if (msg.extractedCard && type.cardResolvesSide !== 'none' && cardMapping) {
-    if (type.cardResolvesSide === 'source') { source = cardMapping.accountName; sourceClaimedByCard = true; }
-    else if (type.cardResolvesSide === 'destination') { destination = cardMapping.accountName; destinationClaimedByCard = true; }
+    if (type.cardResolvesSide === 'source') { source = cardMapping.accountName; sourceId = cardMapping.accountId ?? null; sourceClaimedByCard = true; }
+    else if (type.cardResolvesSide === 'destination') { destination = cardMapping.accountName; destinationId = cardMapping.accountId ?? null; destinationClaimedByCard = true; }
   }
 
   if (msg.extractedFromAccount && fromAccountMapping && !sourceClaimedByCard) {
     source = fromAccountMapping.accountName;
+    sourceId = fromAccountMapping.accountId ?? null;
   } else if (msg.extractedFromAccount && type.direction === 'deposit' && !sourceClaimedByCard) {
     source = msg.extractedFromAccount;
+    sourceId = null;
   }
 
   if (msg.extractedToAccount) {
     if (toAccountMapping && !destinationClaimedByCard) {
       destination = toAccountMapping.accountName;
+      destinationId = toAccountMapping.accountId ?? null;
     } else if (!destinationClaimedByCard && !destination) {
       // Item 9.8 — a card/account-resolved or type-configured destination
       // always wins; the extracted to_account literal is only a fallback
       // for the common case (a card purchase whose type has no static
       // toAccount configured and no mapping match).
       destination = msg.extractedToAccount;
+      destinationId = null;
     }
   }
 
-  return { source, destination };
+  return { source, destination, sourceId, destinationId };
 }
 
 // Resolves a type's static from/to fields (tier 4): the plain text field
@@ -207,16 +242,18 @@ export function resolveEffectiveStaticAccounts(
     toAccount: string | null;
     fromAccountMappingId: number | null;
     toAccountMappingId: number | null;
+    fromAccountId?: number | null;
+    toAccountId?: number | null;
   },
   mappings: StoredCardMapping[],
-): { fromAccount: string | null; toAccount: string | null } {
-  const fromAccount = type.fromAccount ?? (
-    type.fromAccountMappingId != null ? resolveMappingChain(mappings, type.fromAccountMappingId) : null
-  );
-  const toAccount = type.toAccount ?? (
-    type.toAccountMappingId != null ? resolveMappingChain(mappings, type.toAccountMappingId) : null
-  );
-  return { fromAccount, toAccount };
+): { fromAccount: string | null; toAccount: string | null; fromAccountId: number | null; toAccountId: number | null } {
+  const side = (name: string | null, id: number | null | undefined, mappingId: number | null) =>
+    name != null ? { name, id: id ?? null }
+      : mappingId != null ? { name: resolveMappingChain(mappings, mappingId), id: resolveMappingChainId(mappings, mappingId) }
+      : { name: null, id: null };
+  const from = side(type.fromAccount, type.fromAccountId, type.fromAccountMappingId);
+  const to = side(type.toAccount, type.toAccountId, type.toAccountMappingId);
+  return { fromAccount: from.name, toAccount: to.name, fromAccountId: from.id, toAccountId: to.id };
 }
 
 export interface RowForResolution {
@@ -229,14 +266,18 @@ export interface RowForResolution {
   typeFromAccount: string | null;
   typeToAccount: string | null;
   typeCardResolvesSide: 'source' | 'destination' | 'none' | null;
-  // HDD-TODO #334 — null whenever the row has no type.
-  typeDirection: 'withdrawal' | 'deposit' | 'transfer' | null;
-  // HDD-TODO #177 — the type's live mapping references, feeding tier-4
+  // HDD-TODO #204 — null whenever the row has no type.
+  typeDirection: 'withdrawal' | 'deposit' | 'transfer' | 'dynamic' | null;
+  // HDD-TODO #117 — the type's live mapping references, feeding tier-4
   // resolution via resolveEffectiveStaticAccounts. Also null whenever the
   // row has no type (same as the fields above).
   typeFromAccountMappingId: number | null;
   typeToAccountMappingId: number | null;
-  // HDD-TODO #193 — per-message tier-0 override, independent of typeId
+  // #262 — the type's picked Firefly ids for typeFromAccount/typeToAccount.
+  // Optional so hand-built rows (tests) need not carry them.
+  typeFromAccountId?: number | null;
+  typeToAccountId?: number | null;
+  // HDD-TODO #133 — per-message tier-0 override, independent of typeId
   // (unlike the type* fields above, these are never null-because-no-type;
   // they're just null when the user hasn't set an override). See this
   // file's top-of-file precedence comment and resolveMessageAccounts below
@@ -245,6 +286,10 @@ export interface RowForResolution {
   manualFromAccountMappingId: number | null;
   manualToAccount: string | null;
   manualToAccountMappingId: number | null;
+  // #262 — Firefly id of a manualFrom/ToAccount picked from the live list.
+  // Optional so hand-built rows (tests) need not carry it.
+  manualFromAccountId?: number | null;
+  manualToAccountId?: number | null;
 }
 
 // Resolves one side's manual override (tier 0). Returns hasOverride: false
@@ -278,6 +323,8 @@ export interface ResolutionSourceMessage {
   manualFromAccountMappingId: number | null;
   manualToAccount: string | null;
   manualToAccountMappingId: number | null;
+  manualFromAccountId?: number | null;
+  manualToAccountId?: number | null;
 }
 
 // The message_types fields toResolutionRow reads — structurally satisfied
@@ -286,9 +333,11 @@ export interface ResolutionSourceType {
   fromAccount: string | null;
   toAccount: string | null;
   cardResolvesSide: 'source' | 'destination' | 'none';
-  direction: 'withdrawal' | 'deposit' | 'transfer';
+  direction: 'withdrawal' | 'deposit' | 'transfer' | 'dynamic';
   fromAccountMappingId: number | null;
   toAccountMappingId: number | null;
+  fromAccountId?: number | null;
+  toAccountId?: number | null;
 }
 
 // Builds the RowForResolution argument resolveMessageAccounts expects out of
@@ -328,10 +377,14 @@ export function toResolutionRow(
     typeDirection: type.direction,
     typeFromAccountMappingId: type.fromAccountMappingId,
     typeToAccountMappingId: type.toAccountMappingId,
+    typeFromAccountId: type.fromAccountId ?? null,
+    typeToAccountId: type.toAccountId ?? null,
     manualFromAccount: msg.manualFromAccount,
     manualFromAccountMappingId: msg.manualFromAccountMappingId,
     manualToAccount: msg.manualToAccount,
     manualToAccountMappingId: msg.manualToAccountMappingId,
+    manualFromAccountId: msg.manualFromAccountId ?? null,
+    manualToAccountId: msg.manualToAccountId ?? null,
   };
   return (opts.includeManual ?? true) ? row : withoutManualAccounts(row);
 }
@@ -356,6 +409,8 @@ export function withoutManualAccounts<T extends RowForResolution>(row: T): T {
     manualFromAccountMappingId: null,
     manualToAccount: null,
     manualToAccountMappingId: null,
+    manualFromAccountId: null,
+    manualToAccountId: null,
   };
 }
 
@@ -378,11 +433,17 @@ function hasManualOverride(row: RowForResolution, side: 'from' | 'to'): boolean 
 // converges onto this exact path instead of duplicating the matching
 // predicates — this is what makes chain resolution actually apply to the
 // real Firefly-posting path, not just the Review/History display.
-export function resolveMessageAccounts(
+// sourceAlias/destinationAlias (HDD-TODO #256): the account_overrides row
+// that redirected that side, null when none applied. Names are unchanged by it.
+// sourceId/destinationId (#262): the Firefly id that side posts by — the id
+// picked with whichever name decided the side (tier 0, a card mapping or its
+// chain's final row, the type's From/To), or the alias target's id once an
+// alias redirects the side. null = post by name (typed names, literals).
+export function resolveMessageAccounts<O extends AccountOverrideRow>(
   row: RowForResolution,
   cardMappings: StoredCardMapping[],
-  accountOverrides: AccountOverrideRow[],
-): ResolvedAccounts {
+  accountOverrides: O[],
+): ResolvedAccounts & { sourceAlias: O | null; destinationAlias: O | null; sourceId: number | null; destinationId: number | null } {
   const cardMappingRow = cardMappings.find(
     (m) => m.kind === 'card' && m.bankSlug === row.bankSlug && m.identifier === row.extractedCard,
   );
@@ -402,31 +463,32 @@ export function resolveMessageAccounts(
   // on the exact row where the misconfiguration is) rather than silently
   // falling through to the type's static tier-4 default and masking the
   // breakage behind a plausible-looking account.
-  const cardMapping = cardMappingRow
-    ? { ...cardMappingRow, accountName: resolveMappingChain(cardMappings, cardMappingRow.id) }
-    : undefined;
-  const fromAccountMapping = fromAccountMappingRow
-    ? { ...fromAccountMappingRow, accountName: resolveMappingChain(cardMappings, fromAccountMappingRow.id) }
-    : undefined;
-  const toAccountMapping = toAccountMappingRow
-    ? { ...toAccountMappingRow, accountName: resolveMappingChain(cardMappings, toAccountMappingRow.id) }
-    : undefined;
+  // #262 — a chain posts by its final row's picked id, like its name.
+  const resolved = (m: StoredCardMapping) =>
+    ({ ...m, accountName: resolveMappingChain(cardMappings, m.id), accountId: resolveMappingChainId(cardMappings, m.id) });
+  const cardMapping = cardMappingRow ? resolved(cardMappingRow) : undefined;
+  const fromAccountMapping = fromAccountMappingRow ? resolved(fromAccountMappingRow) : undefined;
+  const toAccountMapping = toAccountMappingRow ? resolved(toAccountMappingRow) : undefined;
 
-  const { fromAccount, toAccount } = resolveEffectiveStaticAccounts(
+  const { fromAccount, toAccount, fromAccountId, toAccountId } = resolveEffectiveStaticAccounts(
     {
       fromAccount: row.typeFromAccount,
       toAccount: row.typeToAccount,
       fromAccountMappingId: row.typeFromAccountMappingId,
       toAccountMappingId: row.typeToAccountMappingId,
+      fromAccountId: row.typeFromAccountId,
+      toAccountId: row.typeToAccountId,
     },
     cardMappings,
   );
 
-  const { source: tieredSource, destination: tieredDestination } = resolveAccounts(
+  const { source: tieredSource, destination: tieredDestination, sourceId: tieredSourceId, destinationId: tieredDestinationId } = resolveAccounts(
     row,
     {
       fromAccount,
       toAccount,
+      fromAccountId,
+      toAccountId,
       cardResolvesSide: row.typeCardResolvesSide ?? 'none',
       direction: row.typeDirection ?? 'withdrawal',
     },
@@ -435,7 +497,7 @@ export function resolveMessageAccounts(
     toAccountMapping,
   );
 
-  // Tier 0 — HDD-TODO #193. Checked independently per side, after tiers
+  // Tier 0 — HDD-TODO #133. Checked independently per side, after tiers
   // 1-4 are computed (cheap, and keeps resolveAccounts' own frozen/
   // directly-unit-tested signature untouched) so a manual override on one
   // side never has to reason about the other side's tiered result.
@@ -444,14 +506,41 @@ export function resolveMessageAccounts(
 
   const source = manualFrom.hasOverride ? manualFrom.account : tieredSource;
   const destination = manualTo.hasOverride ? manualTo.account : tieredDestination;
+  // #262 — the picked id rides with its own literal name; a mapping-id
+  // override takes its chain's final row id; a lower tier its own (above).
+  const manualSideId = (literal: string | null, pickedId: number | null | undefined, mappingId: number | null) =>
+    literal != null ? pickedId ?? null : mappingId != null ? resolveMappingChainId(cardMappings, mappingId) : null;
+  const sourceIdBeforeAlias = manualFrom.hasOverride
+    ? manualSideId(row.manualFromAccount, row.manualFromAccountId, row.manualFromAccountMappingId) : tieredSourceId;
+  const destinationIdBeforeAlias = manualTo.hasOverride
+    ? manualSideId(row.manualToAccount, row.manualToAccountId, row.manualToAccountMappingId) : tieredDestinationId;
 
-  // HDD-TODO #214 — final safety-net redirect, applied after every tier
+  // HDD-TODO #154 — final safety-net redirect, applied after every tier
   // above (including the tier-0 manual override) has already decided the
   // resolved name.
+  const sourceAlias = findAccountOverride(source, accountOverrides);
+  const destinationAlias = findAccountOverride(destination, accountOverrides);
   return {
-    source: applyAccountOverride(source, accountOverrides),
-    destination: applyAccountOverride(destination, accountOverrides),
+    source: sourceAlias ? sourceAlias.overrideAccountName : source,
+    destination: destinationAlias ? destinationAlias.overrideAccountName : destination,
+    sourceAlias,
+    destinationAlias,
+    // An alias replaces the name, so its own id (or none) replaces the picked one.
+    sourceId: sourceAlias ? sourceAlias.overrideAccountId ?? null : sourceIdBeforeAlias,
+    destinationId: destinationAlias ? destinationAlias.overrideAccountId ?? null : destinationIdBeforeAlias,
   };
+}
+
+// HDD-TODO #256 — the "Aliased" step of the Review/History trail: which alias
+// redirected the displayed From/To (tier 0 included, same pass as resolved*).
+export interface AliasTrail {
+  id: number | null;
+  original: string;
+  alias: string;
+}
+
+function aliasTrail(o: AccountOverrideRow | null): AliasTrail | null {
+  return o ? { id: o.id ?? null, original: o.originalAccountName, alias: o.overrideAccountName } : null;
 }
 
 // Attaches the effective "From" account to a batch of already-fetched rows
@@ -481,18 +570,16 @@ export function attachResolvedFrom<T extends RowForResolution>(
   rows: T[],
   cardMappings: StoredCardMapping[],
   accountOverrides: AccountOverrideRow[],
-): (T & { resolvedFrom: string | null; ingestResolvedFrom: string | null })[] {
+): (T & { resolvedFrom: string | null; resolvedFromId: number | null; ingestResolvedFrom: string | null; aliasedFrom: AliasTrail | null })[] {
   return rows.map((row) => {
     // No type: no auto-tag rule can match it (ingest name null), and only
     // tier 0 can resolve — which is where a manual transaction (HDD-TODO
-    // #347) keeps its From/To.
+    // #217) keeps its From/To.
     if (row.typeCardResolvesSide === null) {
-      const resolvedFrom = hasManualOverride(row, 'from')
-        ? resolveMessageAccounts(row, cardMappings, accountOverrides).source
-        : null;
-      return { ...row, resolvedFrom, ingestResolvedFrom: null };
+      const r = hasManualOverride(row, 'from') ? resolveMessageAccounts(row, cardMappings, accountOverrides) : null;
+      return { ...row, resolvedFrom: r?.source ?? null, resolvedFromId: r?.sourceId ?? null, ingestResolvedFrom: null, aliasedFrom: aliasTrail(r?.sourceAlias ?? null) };
     }
-    const { source } = resolveMessageAccounts(row, cardMappings, accountOverrides);
+    const { source, sourceAlias, sourceId } = resolveMessageAccounts(row, cardMappings, accountOverrides);
     // With no tier-0 override on this side, the two are identical by
     // construction — resolveManualSide would report hasOverride: false and
     // fall straight through to the same tiers. Skip the second pass rather
@@ -500,7 +587,7 @@ export function attachResolvedFrom<T extends RowForResolution>(
     const ingestSource = hasManualOverride(row, 'from')
       ? resolveMessageAccounts(withoutManualAccounts(row), cardMappings, accountOverrides).source
       : source;
-    return { ...row, resolvedFrom: source, ingestResolvedFrom: ingestSource };
+    return { ...row, resolvedFrom: source, resolvedFromId: sourceId, ingestResolvedFrom: ingestSource, aliasedFrom: aliasTrail(sourceAlias) };
   });
 }
 
@@ -518,22 +605,20 @@ export function attachResolvedTo<T extends RowForResolution>(
   rows: T[],
   cardMappings: StoredCardMapping[],
   accountOverrides: AccountOverrideRow[],
-): (T & { resolvedTo: string | null; ingestResolvedTo: string | null })[] {
+): (T & { resolvedTo: string | null; resolvedToId: number | null; ingestResolvedTo: string | null; aliasedTo: AliasTrail | null })[] {
   return rows.map((row) => {
     // No type: no auto-tag rule can match it (ingest name null), and only
     // tier 0 can resolve — which is where a manual transaction (HDD-TODO
-    // #347) keeps its From/To.
+    // #217) keeps its From/To.
     if (row.typeCardResolvesSide === null) {
-      const resolvedTo = hasManualOverride(row, 'to')
-        ? resolveMessageAccounts(row, cardMappings, accountOverrides).destination
-        : null;
-      return { ...row, resolvedTo, ingestResolvedTo: null };
+      const r = hasManualOverride(row, 'to') ? resolveMessageAccounts(row, cardMappings, accountOverrides) : null;
+      return { ...row, resolvedTo: r?.destination ?? null, resolvedToId: r?.destinationId ?? null, ingestResolvedTo: null, aliasedTo: aliasTrail(r?.destinationAlias ?? null) };
     }
-    const { destination } = resolveMessageAccounts(row, cardMappings, accountOverrides);
+    const { destination, destinationAlias, destinationId } = resolveMessageAccounts(row, cardMappings, accountOverrides);
     // Same skip-when-it-cannot-differ shortcut as the from side.
     const ingestDestination = hasManualOverride(row, 'to')
       ? resolveMessageAccounts(withoutManualAccounts(row), cardMappings, accountOverrides).destination
       : destination;
-    return { ...row, resolvedTo: destination, ingestResolvedTo: ingestDestination };
+    return { ...row, resolvedTo: destination, resolvedToId: destinationId, ingestResolvedTo: ingestDestination, aliasedTo: aliasTrail(destinationAlias) };
   });
 }

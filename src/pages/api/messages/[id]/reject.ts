@@ -3,6 +3,7 @@ import {
   rejectMessage,
   MessageNotFoundError,
   MessageNotReviewableError,
+  MessagePostInProgressError,
 } from '../../../../lib/actions.js';
 import { parseMessageId } from '../../../../lib/api-params.js';
 
@@ -20,7 +21,7 @@ export const POST: APIRoute = ({ params }) => {
     if (err instanceof MessageNotFoundError) {
       return new Response('Message not found', { status: 404 });
     }
-    if (err instanceof MessageNotReviewableError) {
+    if (err instanceof MessageNotReviewableError || err instanceof MessagePostInProgressError) {
       return new Response(err.message, { status: 409 });
     }
     console.error('[reject] unhandled error', err);

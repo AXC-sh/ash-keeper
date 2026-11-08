@@ -8,7 +8,7 @@ import {
 import { FireflyPostError, fireflyStatusHeader } from '../../../../lib/firefly.js';
 import { parseMessageId } from '../../../../lib/api-params.js';
 
-// HDD-TODO #157's sibling feature — deletes an already-posted transaction
+// HDD-TODO #97's sibling feature — deletes an already-posted transaction
 // from Firefly and reverts the local row to 'pending_review' so it re-enters
 // the normal Review queue for a fresh approve/edit/reject decision. No
 // request body: the confirmation gate (type-to-confirm, money-adjacent) is a

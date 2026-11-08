@@ -6,7 +6,7 @@ import type { FilterDropdownProps } from 'antd/es/table/interface';
 import { useSwipeToClose } from './useSwipeToClose.js';
 import { summarizeAmountRange, summarizeDateRange } from './TableFilters.jsx';
 
-// HDD-TODO #203 — mobile filter UI for the four card-view tables
+// HDD-TODO #143 — mobile filter UI for the four card-view tables
 // (Review/History/Triage/Ignored). Below the 640px breakpoint the desktop
 // <Table> isn't rendered at all, so antd's own per-column filter dropdowns
 // have nowhere to live; MobileCardList used to show every row unfiltered

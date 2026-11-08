@@ -34,7 +34,7 @@ describe('categoryTooltipText', () => {
   });
 
   it('falls back to the placeholder for an empty string, not a blank tooltip', () => {
-    // QA-found gap (#237 verification): edit.ts has no ''→null coercion for
+    // QA-found gap (#168 verification): edit.ts has no ''→null coercion for
     // category (unlike tags' empty-array→null), so a cleared-and-saved
     // category field reaches this component as '' rather than null.
     expect(categoryTooltipText('')).toBe('No category set');

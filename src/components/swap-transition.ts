@@ -1,4 +1,4 @@
-// HDD-TODO #330 — pure helpers behind SwapRegion (SplitEditor.tsx), split out
+// HDD-TODO #200 — pure helpers behind SwapRegion (SplitEditor.tsx), split out
 // so the lifecycle rules that caused the stuck states are unit-testable.
 
 /** Below this many px of height difference there is nothing to animate. */

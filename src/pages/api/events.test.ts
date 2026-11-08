@@ -1,4 +1,4 @@
-// HDD-TODO #212 — regression test for immediate server-side SSE cleanup on
+// HDD-TODO #152 — regression test for immediate server-side SSE cleanup on
 // client disconnect. No DB dependency (events.ts only touches the in-process
 // sseEmitter from src/lib/sse.ts), so unlike card-accounts.test.ts this
 // needs no isolated temp-sqlite setup.
@@ -28,7 +28,7 @@ describe('GET /api/events', () => {
   });
 
   it('cleans up on request.signal abort without waiting for a failed ping write', async () => {
-    // Regression guard for HDD-TODO #212: previously cleanup only ran from
+    // Regression guard for HDD-TODO #152: previously cleanup only ran from
     // cancel() (browser closing the stream) or a failed ping write (up to
     // 25s later). This asserts the listener is gone right after abort,
     // not just "eventually".

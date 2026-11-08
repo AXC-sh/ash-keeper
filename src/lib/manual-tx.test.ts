@@ -1,4 +1,4 @@
-// HDD-TODO #347 — manual transactions + templates. Scratch-DB harness (same
+// HDD-TODO #217 — manual transactions + templates. Scratch-DB harness (same
 // as auto-tag-rules.test.ts): DATABASE_PATH points at a temp file before the
 // db module or any route is imported, so the real dev DB is never touched.
 // Firefly is a stubbed global fetch; nothing leaves the process.
@@ -41,6 +41,9 @@ afterAll(() => {
 const ACCOUNTS = [
   { id: '1', attributes: { name: 'Pocket Cash', type: 'asset', currency_code: 'JOD' } },
   { id: '2', attributes: { name: 'Supermart', type: 'expense', currency_code: null } },
+  // #262 — same name, two kinds.
+  { id: '3', attributes: { name: 'Placeholder Person', type: 'liabilities', currency_code: 'JOD' } },
+  { id: '4', attributes: { name: 'Placeholder Person', type: 'expense', currency_code: null } },
 ];
 
 // Firefly stub: account list + transaction POST. Records every POST body.
@@ -171,6 +174,25 @@ describe('manual transactions', () => {
       category_name: 'Tips',
       tags: ['cash'],
     });
+  });
+
+  // #262 M1 — the dialog sends the picked accounts' ids; they are stored and posted.
+  it('picked ids are stored and posted, so a same-named account of another kind is not hit', async () => {
+    const out = await (await postTx({ ...BASE, toAccount: 'Placeholder Person', fromAccountId: 1, toAccountId: 4, sendToFirefly: true })).json();
+    expect(out).toMatchObject({ status: 'approved', error: null });
+    const row = dbModule.db.select().from(schema.messages).where(eq(schema.messages.id, out.id)).get()!;
+    expect(row).toMatchObject({ manualFromAccountId: 1, manualToAccountId: 4 });
+    expect((posted[0] as { transactions: unknown[] }).transactions[0]).toMatchObject({
+      source_name: 'Pocket Cash', source_id: '1', destination_name: 'Placeholder Person', destination_id: '4',
+    });
+  });
+
+  it('a picked id that is not that name in Firefly is a 400 with nothing created', async () => {
+    const res = await postTx({ ...BASE, toAccountId: 3, sendToFirefly: false });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toMatch(/To account.*not "Supermart"/);
+    expect(dbModule.db.select().from(schema.messages).all()).toHaveLength(0);
+    expect((await postTx({ ...BASE, fromAccountId: 'x', sendToFirefly: false })).status).toBe(400);
   });
 
   it('a failed post is kept as post_failed with the error (201)', async () => {

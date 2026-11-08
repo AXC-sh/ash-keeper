@@ -61,7 +61,7 @@ describe('matchAutoTagRules — matching', () => {
   });
 
   // Twin of resolve-accounts.test.ts's case-sensitivity guard on
-  // applyAccountOverride — the two must move together if this is ever
+  // findAccountOverride — the two must move together if this is ever
   // revisited.
   it('is case-SENSITIVE — a casing mismatch does not match', () => {
     expect(matchAutoTagRules(fooddash, [rule({ id: 1, fromAccount: 'MAIN CARD', category: 'x' })]).matchedRuleIds).toEqual([]);

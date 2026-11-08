@@ -20,7 +20,7 @@ interface Props<T extends { id: number }> {
   // merged over the card's own base style, generic like `rowSelection`
   // above rather than a one-off prop tied to a single caller's use case.
   getRowStyle?: (row: T) => preact.JSX.CSSProperties | undefined;
-  // HDD-TODO #306 — this component is generic over T and deliberately knows
+  // HDD-TODO #176 — this component is generic over T and deliberately knows
   // nothing about message status (see the doc block below), so a caller
   // supplies the *condition* for the Error FAHEDPIS state (card-spec-sheet.html
   // §01) and this component keeps ownership of what that state looks like —
@@ -29,7 +29,7 @@ interface Props<T extends { id: number }> {
   // History/Triage/Ignored can never hold one); the return type stays a
   // union so a second state could be added the same way later.
   getRowState?: (row: T) => 'error' | undefined;
-  // HDD-TODO #307 — the View SMS click handler (setSmsModalTarget(msg), or
+  // HDD-TODO #177 — the View SMS click handler (setSmsModalTarget(msg), or
   // equivalent) lives in each table, not here: this component only knows
   // about the SMS Body column's *existence* (via its `smsBodyPreview` key),
   // never about a table's own modal state. Same caller-supplies-the-behavior
@@ -50,9 +50,9 @@ interface Props<T extends { id: number }> {
 //   - key === 'newArrival' -> shares a row with the selection checkbox.
 //     When From/To are both present (see below) that's the From/To row's
 //     own leading grid track; otherwise (Triage/Ignored, which have no
-//     From/To) it's still its own top row, same as before HDD-TODO #242.
+//     From/To) it's still its own top row, same as before HDD-TODO #173.
 //   - key === 'from' and key === 'to' (both present) -> one paired row,
-//     side by side with an arrow between. As of #242 this row is a CSS
+//     side by side with an arrow between. As of #173 this row is a CSS
 //     Grid subgrid of the card's own 4-track template (checkbox/flame |
 //     From | arrow | To) rather than an independent flex row, so the
 //     selection checkbox and the Date/Time + Message Type row below it
@@ -60,7 +60,7 @@ interface Props<T extends { id: number }> {
 //     instead of hand-tuned padding that could drift out of alignment.
 //   - key === 'dateTime' and key === 'bank' -> merged into one row right
 //     after From/To, date on the From column's own track and type on the
-//     To column's own track (#242) — same subgrid mechanism as above. The
+//     To column's own track (#173) — same subgrid mechanism as above. The
 //     date does NOT reuse the desktop cell's own render(): that's a
 //     Tooltip, built for hover, which a touchscreen can't reach. Instead
 //     it's a relative label (formatRelativeDate) with a dotted-underline
@@ -74,7 +74,7 @@ interface Props<T extends { id: number }> {
 //     (Triage/Ignored); that side of the bottom row is then empty.
 //   - key === 'actions' -> a button row along the bottom-right
 //   - key === 'smsBodyPreview' (Triage/Ignored only — Review/History have no
-//     SMS Body column at all) -> HDD-TODO #307: a "SMS BODY" label/value
+//     SMS Body column at all) -> HDD-TODO #177: a "SMS BODY" label/value
 //     block like any other, except the value row is a flex row with the
 //     column's own cellValue() (still masked/truncated exactly as its
 //     render() already does it) on the left and a real `ViewSmsButton`
@@ -89,7 +89,7 @@ interface Props<T extends { id: number }> {
 //     unconditional — they have no body block for it to move next to.
 //   - everything else (including any title === '' icon-only column) ->
 //     a plain "LABEL"/value block, or — for a title === '' column
-//     specifically — nothing at all: as of #209 no other icon-only column
+//     specifically — nothing at all: as of #149 no other icon-only column
 //     renders generically here. As of the owner request, this
 //     block starts at the card grid's column line 2 (`gridColumn: '2 / -1'`),
 //     not column 1 — lining its left edge up with From's own block and with
@@ -100,7 +100,7 @@ interface Props<T extends { id: number }> {
 // Sorting (antd's column `sorter`) has no mobile UI here — an intentional
 // simplification, not an oversight: row counts in this app are small, and
 // the desktop Table already covers that need. Filtering *does* have a
-// mobile UI as of HDD-TODO #203, but deliberately not inside this
+// mobile UI as of HDD-TODO #143, but deliberately not inside this
 // component: each caller runs `useMobileFilterChips` (MobileFilterChips.tsx)
 // itself, renders the chip row above this list, and passes the already-
 // filtered rows in as `rows` — so this component stays a pure renderer of
@@ -129,8 +129,8 @@ function labelStyle(extra?: preact.JSX.CSSProperties): preact.JSX.CSSProperties 
 }
 
 export function MobileCardList<T extends { id: number }>({ rows, columns, rowSelection, emptyView, getRowStyle, getRowState, onViewSms }: Props<T>) {
-  // HDD-TODO #208 — unlike the desktop <Table pagination={{pageSize:
-  // TABLE_PAGE_SIZE}}> this reuses `columns` from (HDD-TODO #188), this
+  // HDD-TODO #148 — unlike the desktop <Table pagination={{pageSize:
+  // TABLE_PAGE_SIZE}}> this reuses `columns` from (HDD-TODO #128), this
   // component never had any pagination of its own: it rendered every row in
   // `rows` as a full card, unbounded. Confirmed live (Playwright + a
   // PerformanceObserver longtask listener) that this is the real cause of
@@ -161,15 +161,15 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
   const fromColumn = flatColumns.find((c) => c.key === 'from');
   const toColumn = flatColumns.find((c) => c.key === 'to');
   const pairFromTo = !!fromColumn && !!toColumn;
-  // HDD-TODO #209 — Amount gets its own fixed bottom-left slot (see the doc
+  // HDD-TODO #149 — Amount gets its own fixed bottom-left slot (see the doc
   // comment above), excluded here alongside from/to/actions/newArrival so
   // it isn't also rendered a second time as a generic label/value block.
-  // HDD-TODO #242 — dateTime/bank get their own merged row below From/To,
+  // HDD-TODO #173 — dateTime/bank get their own merged row below From/To,
   // excluded here for the same reason.
   const amountColumn = flatColumns.find((c) => c.key === 'amount');
   const dateTimeColumn = flatColumns.find((c) => c.key === 'dateTime');
   const bankColumn = flatColumns.find((c) => c.key === 'bank');
-  // HDD-TODO #307 — pulled out of the generic label/value loop below for the
+  // HDD-TODO #177 — pulled out of the generic label/value loop below for the
   // same reason amount/dateTime/bank are: it gets its own layout (text +
   // ViewSmsButton in a flex row) rather than the plain stacked block every
   // other column falls into.
@@ -204,7 +204,7 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
     );
   }
 
-  // HDD-TODO #307 — same "LABEL"/value shape as labelValueBlock above, but
+  // HDD-TODO #177 — same "LABEL"/value shape as labelValueBlock above, but
   // the value row is a flex row with the (already masked/truncated, via
   // cellValue -> the column's own render()) body text on the left and a
   // real ViewSmsButton on the right, so the icon sits right next to the
@@ -212,7 +212,7 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
   // minWidth: 0` on the text wrapper (not the button) lets SmsBodyWell's own
   // `maxWidth: 100%`/ellipsis actually have a shrinkable box to ellipsize
   // against instead of pushing the button off the card — same minWidth: 0
-  // floor issue documented at length on the #242 grid comment above.
+  // floor issue documented at length on the #173 grid comment above.
   // `onViewSms` is optional so a caller that (hypothetically) has this
   // column but no modal wiring yet degrades to plain text, not a crash.
   function smsBodyValueBlock(c: ColumnType<T>, row: T, index: number) {
@@ -254,7 +254,7 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
         const smsTs = dateTimeColumn
           ? (row[dateTimeColumn.dataIndex as keyof T] as unknown as string)
           : undefined;
-        // HDD-TODO #306 — the three implemented FAHEDPIS states beyond Idle.
+        // HDD-TODO #176 — the three implemented FAHEDPIS states beyond Idle.
         const rowState = getRowState?.(row);
         const isSelectedRow = !!rowSelection?.selectedRowKeys.includes(row.id);
         // Error wins over Disabled's dimming filter, not the other way
@@ -282,7 +282,7 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
           <div
             id={`ak-row-${row.id}`}
             style={{
-              // #242 — one CSS Grid, 4 tracks (checkbox/flame | From | arrow
+              // #173 — one CSS Grid, 4 tracks (checkbox/flame | From | arrow
               // | To), so the From/To row and the Date/Type row below it
               // can each be a `subgrid` of it and genuinely share column
               // boundaries instead of two independently-padded rows that
@@ -303,12 +303,12 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
               display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto minmax(0, 1fr)',
               columnGap: '10px', rowGap: '10px',
               borderRadius: '8px', padding: '14px 16px',
-              // #242 — glass-panel fill, card-spec-sheet.html §01 Idle. The
+              // #173 — glass-panel fill, card-spec-sheet.html §01 Idle. The
               // three shadow layers stay inline (they compose multiple rgba
               // values via commas rather than standing alone as a single
               // reusable color) — only the flat color values became tokens,
               // per CLAUDE.md's "named tokens, not raw hex" rule.
-              // #306 — Error (post_failed, §01) swaps all three for the
+              // #176 — Error (post_failed, §01) swaps all three for the
               // danger-token equivalents; the sheet's Error card carries no
               // inset highlight layer, unlike Idle's third shadow layer.
               ...(rowState === 'error'
@@ -322,7 +322,7 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
                     background: 'var(--color-card-glass)',
                     boxShadow: '0 4px 6px -1px rgba(0,0,0,0.35), 0 8px 18px -4px rgba(0,0,0,0.5), inset 0 1px var(--color-card-glass-inset)',
                   }),
-              // #306 — Disabled (§01): opacity + grayscale over whatever's
+              // #176 — Disabled (§01): opacity + grayscale over whatever's
               // already rendering underneath, not a separate fill of its
               // own — see the `applyDisabledFilm` comment above for why
               // Error is exempt.
@@ -331,7 +331,7 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
             }}
           >
             {/* Triage/Ignored have no From/To, so the checkbox/flame keep
-                their own top row exactly as before #242 — merging them onto
+                their own top row exactly as before #173 — merging them onto
                 a From/To line only makes sense when that line exists. */}
             {!pairFromTo && (checkboxEl || newArrivalEl) && (
               <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -446,7 +446,7 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
               }}>
                 <div style={{ minWidth: 0 }}>
                   {amountColumn && (
-                    // #306 — Error recolors the amount to danger (§01 "the
+                    // #176 — Error recolors the amount to danger (§01 "the
                     // one text value that must read as wrong"). This div is
                     // MobileCardList's own wrapper around the column's
                     // render() output, not the render() itself — the actual
@@ -469,7 +469,7 @@ export function MobileCardList<T extends { id: number }>({ rows, columns, rowSel
             )}
           </div>
           {isSelectedRow && (
-            // #306 — Selected (§01): "not a ninth state — a wash over
+            // #176 — Selected (§01): "not a ninth state — a wash over
             // whatever state is showing" (CLAUDE.md). Unfiltered sibling of
             // the card above (see the comment on the outer wrapper), so it
             // stays fully legible even when Disabled's grayscale is active

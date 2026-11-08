@@ -35,6 +35,8 @@ yarn-error.log*
 
 # Test / coverage
 coverage/
+/test-results/
+/playwright-report/
 .nyc_output/
 
 # Generated Tasker exports (contain Cloudflare Access credentials — never commit)
@@ -70,3 +72,5 @@ docs/PROGRESS.md
 docs/PROGRESS.archive.md
 docs/SESSION-HANDOFF.md
 docs/PRD.md
+
+.claude/plane-*

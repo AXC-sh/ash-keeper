@@ -14,7 +14,7 @@ describe('choosePanelPlacement', () => {
     })).toBe('topLeft');
   });
 
-  // HDD-TODO #234's actual symptom: a long list flips the panel above, then
+  // HDD-TODO #165's actual symptom: a long list flips the panel above, then
   // a search narrows it. The same trigger position must now resolve back to
   // bottomLeft purely from the smaller measured height.
   it('returns below again once the filtered list shrinks the panel', () => {

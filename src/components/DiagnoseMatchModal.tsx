@@ -9,7 +9,7 @@ import { KvpCard, KVP_GRID_STYLE_WIDE, isShortKvpValue } from './KvpCard.js';
 import { FIELD_LABEL } from './TypeBuilder.js';
 import type { FieldName } from '../lib/regex-builder.js';
 // Type-only import — reuses the backend's own DiagnoseMatchResult shape
-// (HDD-TODO #176 contract) instead of hand-duplicating it here. No runtime
+// (HDD-TODO #116 contract) instead of hand-duplicating it here. No runtime
 // dependency on actions.ts; this file must not touch its implementation.
 import type { DiagnoseMatchResult } from '../lib/actions.js';
 
@@ -64,7 +64,7 @@ function Well({ children, dir, className }: { children: preact.ComponentChildren
   );
 }
 
-// HDD-TODO #176 — visual diff for the "no match" case: highlights the
+// HDD-TODO #116 — visual diff for the "no match" case: highlights the
 // substring the pattern actually matched (green) followed by the rest of
 // the body starting where matching broke (red). `matchedPrefix` is a true
 // literal substring of `smsBody` (see diagnosePattern in classify.ts), but
@@ -120,7 +120,7 @@ const SECTION_LABEL_STYLE: preact.JSX.CSSProperties = {
   textTransform: 'uppercase', letterSpacing: '0.04em',
 };
 
-// HDD-TODO #176 — lets the owner pick any message type from a message's
+// HDD-TODO #116 — lets the owner pick any message type from a message's
 // bank and see exactly why the SMS body did/didn't match that type's
 // pattern. Pure diagnostic tool: never mutates the message (unlike
 // Re-match, which is a real reclassification action) — see actions.ts's

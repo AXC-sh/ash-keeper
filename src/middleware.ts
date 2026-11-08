@@ -55,7 +55,7 @@ export const onRequest = defineMiddleware((context, next) => {
 
   if (forbidden) {
     // Named hostname rather than a bare "forbidden" so a fresh self-hosted
-    // clone (HDD-TODO #125) tells the operator exactly what to add to
+    // clone (HDD-TODO #89) tells the operator exactly what to add to
     // ALLOWED_HOSTS or Settings → Network, instead of a dead end.
     const rejected = safeHostnameForDisplay(originHostname(request.headers.get('origin')));
     const hint = rejected ? ` (origin hostname "${rejected}" is not in ALLOWED_HOSTS or Settings → Network)` : '';

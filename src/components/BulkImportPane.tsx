@@ -62,7 +62,7 @@ function UploadArea({ onUploaded }: { onUploaded: (result: { batchId: number; to
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix: avoid rebuilding an
+  // #145 — see FireflyAccountSelect.tsx's #144 fix: avoid rebuilding an
   // uncached antd theme object (and its cssinjs recompute) every render.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
 
@@ -131,13 +131,13 @@ export function BulkImportPane() {
   // Selection
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
-  // HDD-TODO #176 — the row whose "Diagnose match" affordance was clicked.
+  // HDD-TODO #116 — the row whose "Diagnose match" affordance was clicked.
   // typeId, when present, is this row's own preview-computed match (already
   // on StagedRow) — used as DiagnoseMatchModal's default type-picker
   // selection, same "row's current type" convention as every other table.
   const [diagnoseTarget, setDiagnoseTarget] = useState<StagedRow | null>(null);
   const fontSizePx = useFontSizePx();
-  // #205 — see FireflyAccountSelect.tsx's #204 fix.
+  // #145 — see FireflyAccountSelect.tsx's #144 fix.
   const theme = useMemo(() => buildAmoledTheme(16, fontSizePx), [fontSizePx]);
 
   // Commit state
@@ -395,7 +395,7 @@ export function BulkImportPane() {
                   {filtered.map((row, idx) => (
                     <tr
                       key={row.id}
-                      // HDD-TODO #184 — same zebra-striping alpha the antd
+                      // HDD-TODO #124 — same zebra-striping alpha the antd
                       // Tables use (onRowElevation/rowElevationBackground in
                       // antd-theme.ts), so staging reads consistently with
                       // Review/History/Triage/Ignored rather than staying
@@ -416,7 +416,7 @@ export function BulkImportPane() {
                         {fmt(row.smsTs)}
                       </td>
                       <td style={{ ...CELL, wordBreak: 'break-word', whiteSpace: 'pre-wrap', maxWidth: 0 }}>
-                        {/* HDD-TODO #81 — Arabic fallback scoped to SMS body text only */}
+                        {/* HDD-TODO #80 — Arabic fallback scoped to SMS body text only */}
                         <span className="ak-sms-text" dir="auto">{row.smsBody}</span>
                       </td>
                       <td style={{ ...CELL, fontSize: '0.8rem', color: row.typeName ? 'var(--color-text)' : 'var(--color-muted)' }}>
@@ -444,7 +444,7 @@ export function BulkImportPane() {
                         style={{ ...CELL, textAlign: 'center' }}
                         onClick={(e: MouseEvent) => e.stopPropagation()}
                       >
-                        {/* HDD-TODO #176 — this table has no Actions column
+                        {/* HDD-TODO #116 — this table has no Actions column
                             or ⋮ menu concept at all (a raw <table>, not an
                             antd Table with columns/render()); a single
                             icon-only button is the minimal affordance for
@@ -505,7 +505,7 @@ export function BulkImportPane() {
         </p>
       )}
 
-      {/* HDD-TODO #176 — DiagnoseMatchModal renders real antd (Modal/Drawer/
+      {/* HDD-TODO #116 — DiagnoseMatchModal renders real antd (Modal/Drawer/
           Tag) content, which needs buildAmoledTheme in scope to pick up the
           app's dark palette instead of antd's default light theme. This
           component has no top-level ConfigProvider of its own (only
