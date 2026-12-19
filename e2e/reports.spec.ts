@@ -85,6 +85,18 @@ test('header: Reports sits left of the eye and opens the list', async ({ page })
   await expect(page.locator('[data-nav-tab="settlements"], [data-nav-tab="reports"]')).toHaveCount(0);
 });
 
+const HINT = 'Every field you fill in must match; leave a field empty for any.';
+
+test('New report: every filter group says that all filled fields must match (#283)', async ({ page }) => {
+  stub(page);
+  await page.goto('/reports', { waitUntil: 'load' });
+  await page.getByRole('button', { name: 'New report' }).click(HYDRATE);
+  const form = page.getByRole('region', { name: 'New report' });
+  for (const name of ["Adds to what's owed", 'Pays it off']) await expect(form.getByRole('group', { name }).getByText(HINT)).toBeVisible();
+  await form.getByText('Totals', { exact: true }).click();
+  await expect(form.getByRole('group', { name: 'Transactions' }).getByText(HINT)).toBeVisible();
+});
+
 test('New report: the form sends the settlement with both filters and opens it', async ({ page }) => {
   const { sent } = stub(page);
   await page.goto('/reports', { waitUntil: 'load' });

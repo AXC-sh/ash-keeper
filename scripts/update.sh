@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ashkeeper updater. Run as root. Add --docker for the Docker install.
+# Ashkeeper updater. Run as root.
 # Installs the newest GitHub release; the data and the settings file are kept.
 set -eu
 
@@ -31,33 +31,27 @@ node_from_nodejs_org() {
   for b in node npm corepack; do ln -sf "/opt/node/bin/$b" "/usr/local/bin/$b"; done
 }
 
-DOCKER=0
 for a in "$@"; do
   case $a in
-    --docker) DOCKER=1 ;;
-    -h|--help) echo "usage: update.sh [--docker]"; exit 0 ;;
-    *) die "unknown option: $a (usage: update.sh [--docker])" ;;
+    -h|--help) echo "usage: update.sh"; exit 0 ;;
+    *) die "unknown option: $a (usage: update.sh)" ;;
   esac
 done
 
 [ "$(id -u)" = 0 ] || die "run as root"
 [ -d "$APP" ] || die "$APP not found; run install.sh first"
-if [ "$DOCKER" = 1 ]; then
-  docker compose version >/dev/null 2>&1 || die "docker compose plugin not found"
-elif [ -e /etc/init.d/ash-keeper ]; then
+if [ -e /etc/init.d/ash-keeper ]; then
   INIT=openrc LIBC=musl
 elif [ -e /etc/systemd/system/ash-keeper.service ]; then
   INIT=systemd LIBC=glibc
 else
-  die "ash-keeper service not found; was it installed with --docker?"
+  die "ash-keeper service not found"
 fi
-if [ "$DOCKER" = 0 ]; then
-  case $(uname -m) in
-    x86_64) ARCH=x64 ;;
-    aarch64) ARCH=arm64 ;;
-    *) die "unsupported machine $(uname -m)" ;;
-  esac
-fi
+case $(uname -m) in
+  x86_64) ARCH=x64 ;;
+  aarch64) ARCH=arm64 ;;
+  *) die "unsupported machine $(uname -m)" ;;
+esac
 
 TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
 case $TAG in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "no release found for $REPO" ;; esac
@@ -68,27 +62,6 @@ if [ "$CUR" = "$TAG" ]; then
   exit 0
 fi
 echo "ashkeeper: updating $CUR -> $TAG"
-
-if [ "$DOCKER" = 1 ]; then
-  cd "$APP"
-  curl -fsSL "https://raw.githubusercontent.com/$REPO/$TAG/compose.yaml" -o compose.yaml.new
-  if [ -e compose.yaml ] && ! cmp -s compose.yaml compose.yaml.new; then
-    cp compose.yaml compose.yaml.bak
-    echo "ashkeeper: compose.yaml replaced by $TAG's; the old one is compose.yaml.bak (keep local changes in compose.override.yaml)" >&2
-  fi
-  mv compose.yaml.new compose.yaml
-  # Move the pinned image tag to the new release (only that line of .env changes).
-  if grep -q '^ASHKEEPER_VERSION=' .env 2>/dev/null; then
-    sed -i "s/^ASHKEEPER_VERSION=.*/ASHKEEPER_VERSION=\"${TAG#v}\"/" .env
-  else
-    printf 'ASHKEEPER_VERSION="%s"\n' "${TAG#v}" >> .env
-  fi
-  docker compose pull
-  docker compose up -d   # migrations run on boot
-  echo "$TAG" > .release-tag
-  echo "ashkeeper: now on $TAG"
-  exit 0
-fi
 
 # Download, check and unpack next to $APP; the running service is only stopped
 # once the new release's SQLite module has loaded on this Node.

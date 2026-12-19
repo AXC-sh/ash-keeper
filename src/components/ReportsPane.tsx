@@ -111,6 +111,7 @@ function FilterFields({ title, value, onChange, names }: { title: string; value:
   return (
     <fieldset aria-label={title} style={{ border: '1px solid var(--color-border)', borderRadius: 4, padding: 16, margin: 0, display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
       <legend style={{ padding: '0 6px', fontWeight: 600 }}>{title}</legend>
+      <p style={{ ...MUTED, margin: 0, gridColumn: '1 / -1' }}>Every field you fill in must match; leave a field empty for any.</p>
       <label style={{ display: 'block', minWidth: 0 }}>
         <span style={LABEL}>Type</span>
         <Select value={value.type ?? ''} options={TYPE_OPTIONS} onChange={set('type')} style={{ width: '100%' }} aria-label={`${title} type`} />
@@ -158,7 +159,7 @@ function ReportForm({ initial, title, onSave, onCancel }: {
       </div>
       {d.kind === 'settlement' ? (
         <>
-          <p style={{ ...MUTED, margin: 0 }}>Owed = everything that adds to what's owed, minus everything that pays it off. Empty fields match anything.</p>
+          <p style={{ ...MUTED, margin: 0 }}>Owed = everything that adds to what's owed, minus everything that pays it off.</p>
           <FilterFields title="Adds to what's owed" value={d.owedFilter!} names={names} onChange={(owedFilter) => setD({ ...d, owedFilter })} />
           <FilterFields title="Pays it off" value={d.paysFilter!} names={names} onChange={(paysFilter) => setD({ ...d, paysFilter })} />
         </>

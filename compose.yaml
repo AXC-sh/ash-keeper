@@ -1,9 +1,6 @@
 services:
   ashkeeper:
-    # ASHKEEPER_VERSION (in .env, e.g. ASHKEEPER_VERSION="1.0.0") pins the release; unset = latest.
-    image: ghcr.io/axc-sh/ash-keeper:${ASHKEEPER_VERSION:-latest}
-    # To build from a checkout instead of pulling the release image:
-    # build: .
+    build: .
     init: true
     restart: unless-stopped
     ports:

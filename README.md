@@ -36,19 +36,15 @@ The Tasker webhook and the browser UI are different clients. If you put the app 
 
 ## Install
 
-Scripts for Alpine 3.24, Debian 12+ and Ubuntu 22.04+ (bare metal, x64 or arm64) and Docker, run as root: see [docs/INSTALL.md](docs/INSTALL.md). They install the newest [release](https://github.com/AXC-sh/ash-keeper/releases): the bare-metal ones download its ready-built archive, Docker pulls its image.
+Scripts for Alpine 3.24, Debian 12+ and Ubuntu 22.04+ (x64 or arm64), run as root: see [docs/INSTALL.md](docs/INSTALL.md). They install the newest [release](https://github.com/AXC-sh/ash-keeper/releases) from its ready-built archive.
 
-## Run with Docker
+## Run with Docker (build it yourself)
 
-```
-curl -fsSL https://raw.githubusercontent.com/AXC-sh/ash-keeper/main/scripts/install.sh | sh -s -- --docker
-```
-
-Or by hand: put `compose.yaml` in a folder, add a `.env` file next to it with `ALLOWED_HOSTS="ashkeeper.example.com,192.168.1.50"` (bare hostnames; omit for `localhost` only), then `docker compose up -d`. It pulls `ghcr.io/axc-sh/ash-keeper:latest` (amd64 or arm64), or the release named by `ASHKEEPER_VERSION="X.Y.Z"` in `.env` (the install script pins it this way); to build from a checkout instead, swap `image:` for the commented `build: .` line and run `docker compose up -d --build`. The UI is on port 4321.
+No image is published; `compose.yaml` builds one from a checkout. Put `ALLOWED_HOSTS="ashkeeper.example.com,192.168.1.50"` (bare hostnames; omit for `localhost` only) in a `.env` file next to `compose.yaml`, then `docker compose up -d --build`. The UI is on port 4321.
 
 Data (SQLite plus its `-wal`/`-shm` files) lives in the named volume `ash-keeper-data`, mounted at `/app/data`. Migrations apply on startup.
 
-Update: `scripts/update.sh --docker`. Remove: `scripts/uninstall.sh --docker` (keeps the volume; `--purge` deletes it).
+Update: `git pull`, then `docker compose up -d --build`. Remove: `docker compose down` (keeps the volume; `docker volume rm ash-keeper-data` deletes the data).
 
 Backup: `docker compose stop`, then copy the volume's contents, or run `sqlite3 ashkeeper.sqlite ".backup backup.sqlite"` against a copy. The Settings Restart button works through the `restart: unless-stopped` policy.
 
@@ -61,7 +57,7 @@ Changes per version: [CHANGELOG.md](CHANGELOG.md). To cut a release:
 3. Commit to `main` (one squashed commit) and push it.
 4. Tag that commit and push the tag: `git tag -a vX.Y.Z -m vX.Y.Z main`, then `git push origin vX.Y.Z`.
 
-The tag starts `.github/workflows/release.yml`: typecheck and unit tests, then, on native x64 and arm64 runners, the app archives (`ashkeeper-X.Y.Z-linux-<x64|arm64>-<musl|glibc>.tar.gz`, each with a `.sha256`), a boot test of each, and the Docker image. Only when all of them pass does it push the image (`ghcr.io/axc-sh/ash-keeper:X.Y.Z` and `:latest`, amd64 + arm64) and create the GitHub release. For a dry run, use **Run workflow** on the Actions tab (Release): it does everything except those two publish steps, needs no tag, and keeps the archives as run artifacts for 7 days. A failed run publishes nothing; fix it and tag again. `scripts/build-release.sh <out-dir>` builds an archive for the machine it runs on (it prunes `node_modules`, so run it on a copy of the checkout).
+The tag starts `.github/workflows/release.yml`: typecheck and unit tests, then, on native x64 and arm64 runners, the app archives (`ashkeeper-X.Y.Z-linux-<x64|arm64>-<musl|glibc>.tar.gz`, each with a `.sha256`) and a boot test of each. Only when all of them pass does it create the GitHub release. For a dry run, use **Run workflow** on the Actions tab (Release): it does everything except that release step, needs no tag, and keeps the archives as run artifacts for 7 days. A failed run publishes nothing; fix it and tag again. `scripts/build-release.sh <out-dir>` builds an archive for the machine it runs on (it prunes `node_modules`, so run it on a copy of the checkout).
 
 ## Repository layout
 

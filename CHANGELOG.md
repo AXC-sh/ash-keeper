@@ -2,6 +2,12 @@
 
 Notable changes to Ashkeeper, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Each `## [X.Y.Z]` section becomes the notes of that version's GitHub release; how a release is cut is in the README.
 
+## [Unreleased]
+
+### Removed
+
+- The Docker image is no longer published with releases; the install scripts no longer have a Docker mode. compose.yaml builds the image locally.
+
 ## [1.0.0]
 
 ### Added

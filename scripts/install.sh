@@ -1,8 +1,7 @@
 #!/bin/sh
 # Ashkeeper installer. Run as root. Installs the newest GitHub release.
 #   Alpine 3.24 (OpenRC), Debian 12+ or Ubuntu 22.04+ (systemd); x64 or arm64:
-#                        curl -fsSL <raw-url>/install.sh | sh
-#   Docker (any distro): curl -fsSL <raw-url>/install.sh | sh -s -- --docker
+#   curl -fsSL <raw-url>/install.sh | sh
 # Unattended: ASHKEEPER_ALLOWED_HOSTS="a.example.com,192.168.1.50" (empty string = localhost only).
 set -eu
 
@@ -34,39 +33,31 @@ node_from_nodejs_org() {
   for b in node npm corepack; do ln -sf "/opt/node/bin/$b" "/usr/local/bin/$b"; done
 }
 
-DOCKER=0
 for a in "$@"; do
   case $a in
-    --docker) DOCKER=1 ;;
-    -h|--help) echo "usage: install.sh [--docker]"; exit 0 ;;
-    *) die "unknown option: $a (usage: install.sh [--docker])" ;;
+    -h|--help) echo "usage: install.sh"; exit 0 ;;
+    *) die "unknown option: $a (usage: install.sh)" ;;
   esac
 done
 
 [ "$(id -u)" = 0 ] || die "run as root"
 [ ! -e "$APP" ] || die "$APP exists; already installed. Use update.sh, or uninstall.sh first."
 
-if [ "$DOCKER" = 1 ]; then
-  command -v docker >/dev/null 2>&1 || die "docker not found"
-  docker compose version >/dev/null 2>&1 || die "docker compose plugin not found"
-  command -v curl >/dev/null 2>&1 || die "curl not found (install it with your package manager)"
-else
-  case $(uname -m) in
-    x86_64) ARCH=x64 ;;
-    aarch64) ARCH=arm64 ;;
-    *) die "bare metal needs an x64 or arm64 machine; use --docker elsewhere" ;;
-  esac
-  [ -r /etc/os-release ] || die "cannot read /etc/os-release"
-  # shellcheck disable=SC1091
-  . /etc/os-release
-  case "${ID:-}:${VERSION_ID:-}" in
-    alpine:3.24|alpine:3.24.*) OS=alpine ;;
-    debian:1[2-9]|debian:[2-9][0-9]) OS=debian ;;
-    ubuntu:2[2-9].*|ubuntu:[3-9][0-9].*) OS=debian ;;
-    *) die "unsupported OS (${PRETTY_NAME:-unknown}); bare metal needs Alpine 3.24, Debian 12+ or Ubuntu 22.04+. Use --docker elsewhere." ;;
-  esac
-  [ "$OS" = alpine ] || [ -d /run/systemd/system ] || die "systemd is not running; Debian/Ubuntu installs need it"
-fi
+case $(uname -m) in
+  x86_64) ARCH=x64 ;;
+  aarch64) ARCH=arm64 ;;
+  *) die "needs an x64 or arm64 machine" ;;
+esac
+[ -r /etc/os-release ] || die "cannot read /etc/os-release"
+# shellcheck disable=SC1091
+. /etc/os-release
+case "${ID:-}:${VERSION_ID:-}" in
+  alpine:3.24|alpine:3.24.*) OS=alpine ;;
+  debian:1[2-9]|debian:[2-9][0-9]) OS=debian ;;
+  ubuntu:2[2-9].*|ubuntu:[3-9][0-9].*) OS=debian ;;
+  *) die "unsupported OS (${PRETTY_NAME:-unknown}); needs Alpine 3.24, Debian 12+ or Ubuntu 22.04+" ;;
+esac
+[ "$OS" = alpine ] || [ -d /run/systemd/system ] || die "systemd is not running; Debian/Ubuntu installs need it"
 
 # ALLOWED_HOSTS: env var wins (even if empty); else ask on the terminal; else localhost only.
 if [ "${ASHKEEPER_ALLOWED_HOSTS+set}" = set ]; then
@@ -81,39 +72,24 @@ case $HOSTS in
 esac
 [ -n "$HOSTS" ] || echo "ashkeeper: ALLOWED_HOSTS empty; the UI will only accept localhost until you set it (Settings -> Network)." >&2
 
-if [ "$DOCKER" = 0 ]; then
-  if [ "$OS" = alpine ]; then
-    apk add --no-cache nodejs curl ca-certificates openrc busybox-openrc logrotate
-    NODE=/usr/bin/node
-  else
-    apt-get update
-    apt-get install -y curl ca-certificates logrotate xz-utils
-    # The distro's Node is too old: use a Node $NODE_MAJOR already on the PATH, else nodejs.org's.
-    case $(node -v 2>/dev/null || :) in
-      "v$NODE_MAJOR".*) NODE=$(command -v node) ;;
-      *) node_from_nodejs_org; NODE=/usr/local/bin/node ;;
-    esac
-  fi
-  case $("$NODE" -v) in "v$NODE_MAJOR".*) ;; *) die "Node $NODE_MAJOR needed, found $("$NODE" -v)" ;; esac
+if [ "$OS" = alpine ]; then
+  apk add --no-cache nodejs curl ca-certificates openrc busybox-openrc logrotate
+  NODE=/usr/bin/node
+else
+  apt-get update
+  apt-get install -y curl ca-certificates logrotate xz-utils
+  # The distro's Node is too old: use a Node $NODE_MAJOR already on the PATH, else nodejs.org's.
+  case $(node -v 2>/dev/null || :) in
+    "v$NODE_MAJOR".*) NODE=$(command -v node) ;;
+    *) node_from_nodejs_org; NODE=/usr/local/bin/node ;;
+  esac
 fi
+case $("$NODE" -v) in "v$NODE_MAJOR".*) ;; *) die "Node $NODE_MAJOR needed, found $("$NODE" -v)" ;; esac
 
 # Newest published release. A tag whose release workflow failed has no release, so it is never picked.
 TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
 case $TAG in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "no release found for $REPO" ;; esac
 echo "ashkeeper: installing $TAG"
-
-if [ "$DOCKER" = 1 ]; then
-  mkdir -p "$APP"
-  curl -fsSL "https://raw.githubusercontent.com/$REPO/$TAG/compose.yaml" -o "$APP/compose.yaml"
-  # ASHKEEPER_VERSION pins the image tag; update.sh moves it to the next release.
-  printf 'ALLOWED_HOSTS="%s"\nASHKEEPER_VERSION="%s"\n' "$HOSTS" "${TAG#v}" > "$APP/.env"
-  cd "$APP"
-  docker compose pull
-  docker compose up -d
-  echo "$TAG" > .release-tag   # same record as bare metal; matches ASHKEEPER_VERSION in .env
-  echo "ashkeeper: up on port 4321. Open http://<this-host>:4321 and set the Firefly URL + token in Settings."
-  exit 0
-fi
 
 # Download and check the archive for this libc, unpack it next to $APP,
 # prove its SQLite module loads on this Node, then move it into place.
