@@ -1,0 +1,1 @@
+ALTER TABLE `messages` ADD `edited_after_auto_approve` integer DEFAULT false NOT NULL;

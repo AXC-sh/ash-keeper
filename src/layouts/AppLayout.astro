@@ -3,6 +3,7 @@ import '../styles/global.css';
 import { SettingsButton } from '../components/SettingsButton.jsx';
 import { SearchButton } from '../components/SearchButton.jsx';
 import { BalanceObfuscationToggle } from '../components/BalanceObfuscationToggle.jsx';
+import { ReportsButton } from '../components/ReportsButton.jsx';
 import { NotificationHost } from '../components/NotificationHost.jsx';
 import { IncomingMessageToast } from '../components/IncomingMessageToast.jsx';
 import { NavUnreadDots } from '../components/NavUnreadDots.jsx';
@@ -191,6 +192,8 @@ const { title = 'Ashkeeper', activeTab } = Astro.props;
                SettingsButton below, so it's antd-touching and needs
                client:only too — see the hydration rule this file already
                documents just below. -->
+          <!-- #273 — Reports, left of the eye (owner's placement). -->
+          <ReportsButton client:only="preact" />
           <BalanceObfuscationToggle client:only="preact" />
           <!-- Item #32 — now renders an antd icon (SettingOutlined) unconditionally,
                not just behind the `open` gate SettingsPopup itself sits behind, so

@@ -3,7 +3,8 @@ import AppLayout from '../layouts/AppLayout.astro';
 import { ReviewTable } from '../components/ReviewTable.jsx';
 import TableSkeleton from '../components/TableSkeleton.astro';
 import { db } from '../db/index.js';
-import { messages, messageTypes, settings, cardAccounts, accountOverrides } from '../db/schema.js';
+import { messages, messageTypes, settings, cardAccounts } from '../db/schema.js';
+import { loadAliases } from '../lib/rules.js';
 import { eq, or, desc } from 'drizzle-orm';
 import { messageListColumns } from '../lib/message-list-columns.js';
 import { attachResolvedFrom, attachResolvedTo } from '../lib/resolve-accounts.js';
@@ -29,7 +30,7 @@ const rawPending = db.select({
   .orderBy(desc(messages.smsTs))
   .all();
 const allMappings = db.select().from(cardAccounts).all();
-const allOverrides = db.select().from(accountOverrides).all();
+const allOverrides = loadAliases(db);
 const pending = attachAutoApproveTrail(await attachDecidedDirection(attachResolvedTo(attachResolvedFrom(rawPending, allMappings, allOverrides), allMappings, allOverrides), db), db);
 
 const settingsRow = db.select({ preferredCurrency: settings.preferredCurrency, fireflyUrl: settings.fireflyUrl }).from(settings).where(eq(settings.id, 1)).get();

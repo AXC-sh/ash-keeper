@@ -62,33 +62,40 @@ export interface ResolvedAccountIds {
   destinationId: number | null;
 }
 
-// HDD-TODO #154 — a global, unscoped account_overrides row. Only the two
-// fields resolveMessageAccounts actually matches/substitutes on are needed
-// here (structurally compatible with the full db.select().from(accountOverrides)
-// row shape every real caller passes, which also carries id/createdAt).
+// HDD-TODO #154, #278 — one alias: a Rule match (rule_matches row) joined to
+// its Rule (rules row). Built by loadAliases (rules.ts); kept as plain fields
+// so unit tests can pass bare pairs. id is the match's id, ruleId its Rule's.
 export interface AccountOverrideRow {
   // Present on every real DB row; optional so unit tests can pass bare pairs.
   id?: number;
+  ruleId?: number;
+  // The SMS name (rule_matches.sms_name).
   originalAccountName: string;
+  // The Rule's account name (rules.account_name).
   overrideAccountName: string;
   // #262 — the target's Firefly id when it was picked from the live list.
   overrideAccountId?: number | null;
+  // #278 Q9 — set when the SMS name holds a {token} of the Tokens list.
+  pattern?: RegExp | null;
 }
 
 // Tier "final" — applied after every existing tier (0-4), independently per
-// side. Exact match, trimmed on both sides (mirrors the existing
-// card_accounts.identifier unvalidated-free-text/exact-match convention),
-// case-sensitive. A null accountName (an explicit fails-loud override/broken
-// chain from an earlier tier) is passed through unchanged — there is nothing
-// to redirect. Not a competing tier: it never changes *whether* a side
-// resolved, only *what name* an already-resolved side redirects to.
+// side. Trimmed on both sides, case-sensitive. A null accountName (an
+// explicit fails-loud override/broken chain from an earlier tier) is passed
+// through unchanged — there is nothing to redirect. Not a competing tier: it
+// never changes *whether* a side resolved, only *what name* an
+// already-resolved side redirects to.
+// #278 Q9 (owner): an exact SMS name wins; otherwise the oldest
+// (lowest id — callers pass matches in id order) token pattern that matches.
 // HDD-TODO #256 — returns the matched alias row (or null) rather than the
 // redirected name, so resolveMessageAccounts can report which alias applied
-// on each side (auto-approve rules and the Review/History trail key on it).
+// on each side (auto-approve and the Review/History trail key on it).
 function findAccountOverride<O extends AccountOverrideRow>(accountName: string | null, overrides: O[]): O | null {
   if (accountName === null) return null;
   const trimmed = accountName.trim();
-  return overrides.find((o) => o.originalAccountName.trim() === trimmed) ?? null;
+  return overrides.find((o) => !o.pattern && o.originalAccountName.trim() === trimmed)
+    ?? overrides.find((o) => o.pattern?.test(trimmed))
+    ?? null;
 }
 
 // Defensive guard only, not real cycle detection — card_accounts has no
@@ -162,8 +169,8 @@ function finalMappingRow(mappings: StoredCardMapping[], startId: number): Stored
 //   4. the type's static fromAccount/toAccount column (itself possibly
 //      resolved through a live mapping reference — see
 //      resolveEffectiveStaticAccounts)
-// After tiers 0-4 above decide a side's name, a global account_overrides
-// redirect (HDD-TODO #154) is applied as a final step — not a competing
+// After tiers 0-4 above decide a side's name, a global alias (Rule SMS name)
+// redirect (HDD-TODO #154, #278) is applied as a final step — not a competing
 // tier, a post-hoc "account X is always actually account Y" safety net that
 // applies regardless of which tier produced X. See findAccountOverride.
 // Outside deposits, from_account has no literal fallback (unlike to_account) — this
@@ -355,7 +362,7 @@ export interface ResolutionSourceType {
 //   - true  — every tier, including tier 0 (the per-message manual
 //             From/To redirect set in the Edit-extracted-fields popup).
 //             What actually posts to Firefly.
-//   - false — tier 0 nulled out, so tiers 1-4 plus the account_overrides
+//   - false — tier 0 nulled out, so tiers 1-4 plus the alias (Rule SMS name)
 //             redirect decide the name. This is the owner's Decision
 //             4: auto-tag rules match the ingest-time resolved name, since
 //             a manual redirect is a later per-message human decision that
@@ -392,7 +399,7 @@ export function toResolutionRow(
 // The single owner of "which fields constitute tier 0". Nulls both halves
 // of BOTH pairs (the literal and the mapping-id form, from-side and
 // to-side), which makes resolveManualSide report hasOverride: false and
-// fall through to tiers 1-4 plus the account_overrides redirect.
+// fall through to tiers 1-4 plus the alias (Rule SMS name) redirect.
 //
 // Exported and shared rather than re-nulled inline at each call site,
 // because there are now two places that need a tier-0-stripped resolution —
@@ -433,7 +440,7 @@ function hasManualOverride(row: RowForResolution, side: 'from' | 'to'): boolean 
 // converges onto this exact path instead of duplicating the matching
 // predicates — this is what makes chain resolution actually apply to the
 // real Firefly-posting path, not just the Review/History display.
-// sourceAlias/destinationAlias (HDD-TODO #256): the account_overrides row
+// sourceAlias/destinationAlias (HDD-TODO #256): the alias row (#278: a Rule match)
 // that redirected that side, null when none applied. Names are unchanged by it.
 // sourceId/destinationId (#262): the Firefly id that side posts by — the id
 // picked with whichever name decided the side (tier 0, a card mapping or its
@@ -533,14 +540,16 @@ export function resolveMessageAccounts<O extends AccountOverrideRow>(
 
 // HDD-TODO #256 — the "Aliased" step of the Review/History trail: which alias
 // redirected the displayed From/To (tier 0 included, same pass as resolved*).
+// id: the match; ruleId: its Rule (#278).
 export interface AliasTrail {
   id: number | null;
+  ruleId: number | null;
   original: string;
   alias: string;
 }
 
 function aliasTrail(o: AccountOverrideRow | null): AliasTrail | null {
-  return o ? { id: o.id ?? null, original: o.originalAccountName, alias: o.overrideAccountName } : null;
+  return o ? { id: o.id ?? null, ruleId: o.ruleId ?? null, original: o.originalAccountName, alias: o.overrideAccountName } : null;
 }
 
 // Attaches the effective "From" account to a batch of already-fetched rows
@@ -561,7 +570,7 @@ function aliasTrail(o: AccountOverrideRow | null): AliasTrail | null {
 //                          yet when seeding runs).
 // The two differ on exactly the rows that carry a manual redirect, and the
 // client cannot derive the second from the first: that needs the bank's
-// card_accounts, the type's static accounts and the whole account_overrides
+// card_accounts, the type's static accounts and the whole alias (Rule SMS name)
 // table, none of which review.astro/history.astro send to the browser.
 // Without it the ⚡ "create a rule from this message" button would have to
 // disable itself on every redirected row — including every

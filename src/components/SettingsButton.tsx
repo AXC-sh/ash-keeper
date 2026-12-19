@@ -93,21 +93,7 @@ export function SettingsButton() {
       <button
         onClick={() => { setPrefill(null); setOpen(true); }}
         title="Settings (Ctrl/Cmd+,)"
-        style={{
-          marginLeft: 'auto',
-          background: 'none',
-          border: 'none',
-          color: 'var(--color-muted)',
-          cursor: 'pointer',
-          fontSize: '1.1rem',
-          padding: '16px 8px',
-          lineHeight: 1,
-          transition: 'color 0.15s',
-          display: 'inline-flex',
-          alignItems: 'center',
-        }}
-        onMouseOver={(e: MouseEvent) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--color-text)'; }}
-        onMouseOut={(e: MouseEvent) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--color-muted)'; }}
+        className="ak-header-icon-btn"
       >
         {/* Item #32 — reuses the same SettingOutlined icon as the per-bank
             card-mapping gear in SettingsPopup's Banks pane, instead of the

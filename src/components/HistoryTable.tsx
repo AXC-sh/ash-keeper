@@ -40,7 +40,7 @@ import { useFireflyAccountLookup } from './useFireflyAccountLookup.js';
 import { useFireflyCategories, useFireflyTags, rememberFireflyCategoryAndTags } from './useFireflyCategoriesAndTags.js';
 import { AccountCell } from './AccountCell.jsx';
 import { requestAccountOverride } from '../lib/account-override-event.js';
-import { TrailLine, type TrailAlias, type TrailRow } from './TrailLine.jsx';
+import { TrailLine, autoApproveEntryTip, type TrailAlias, type TrailRow } from './TrailLine.jsx';
 import { resolvedCurrencyText } from './CurrencyLabel.jsx';
 import { useColumnWidths } from './useColumnWidths.js';
 import { ResizableHeaderCell, withColumnResize } from './ColumnResize.jsx';
@@ -128,6 +128,8 @@ interface Message {
   aliasedTo?: TrailAlias | null;
   autoTagged?: boolean;
   autoApproveRule?: TrailRow['autoApproveRule'];
+  // #275 — messages.edited_auto_approve_kind
+  editedAutoApproveKind?: 'none' | 'type' | 'entry';
   autoTagRule?: TrailRow['autoTagRule'];
   // HDD-TODO #116 — added so DiagnoseMatchModal can default its type
   // picker to the row's posted type, same as Review's identical field.
@@ -142,7 +144,7 @@ interface Message {
   // resolvedFrom/resolvedTo on exactly the rows carrying a per-message
   // manual From/To redirect, and they are what matchAutoTagRules matches
   // on, so the ⚡ rule-prefill button reads these and never the display
-  // pair. A global account_overrides redirect IS included here — it was
+  // pair. A global alias (Rule SMS name) redirect IS included here — it was
   // already in force when the message was classified, so it is not tier 0.
   ingestResolvedFrom: string | null;
   ingestResolvedTo: string | null;
@@ -186,6 +188,21 @@ function hasApiCallData(msg: Message): boolean {
 // record) via the new Edit/Delete-posted actions below. Both are real
 // reachable states, not error conditions the table should hide.
 const HISTORY_STATUSES = ['approved', 'auto_approved', 'edit_failed', 'deleted'] as const;
+
+// #275 — rows "Edit the posted transaction" accepts (editPostedMessage's own
+// gate): approved / edit_failed, plus a posted auto_approved row.
+function canEditPosted(msg: Message): boolean {
+  return msg.status === 'approved' || msg.status === 'edit_failed' || (msg.status === 'auto_approved' && !!msg.fireflyTransactionId);
+}
+
+// #275 — an auto-approved row edited in History (now 'approved') still shows,
+// and filters, as Auto with ✏️; edit_failed keeps its red pill until a resync.
+function editedAuto(msg: Message): boolean {
+  return msg.status === 'approved' && (msg.editedAutoApproveKind ?? 'none') !== 'none';
+}
+function shownStatus(msg: Message): string {
+  return editedAuto(msg) ? 'auto_approved' : msg.status;
+}
 
 // Same 7-field editable set as ReviewTable's pre-post EditDraft — see
 // edit-posted.ts's EDITABLE_KEYS, which mirrors edit.ts's own list exactly.
@@ -661,12 +678,12 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
       <AccountCell
         value={msg.resolvedFrom}
         categoryLabel={msg.resolvedFrom ? accountTypeLookup.get(msg.resolvedFrom, msg.resolvedFromId) : undefined}
-        // HDD-TODO #118 — mirrors the Actions column's own canEditPosted
-        // gate (only 'approved'/'edit_failed' rows have a live Firefly
-        // transaction the backend guard will accept an edit for); omitted
+        // HDD-TODO #118 — the Actions column's own canEditPosted gate (rows
+        // with a live Firefly transaction the backend guard will accept an
+        // edit for); omitted
         // (not disabled) for any other status so the icon never appears
         // where clicking it would just 409.
-        onEdit={(msg.status === 'approved' || msg.status === 'edit_failed') ? () => openEdit(msg, 'manualFrom') : undefined}
+        onEdit={canEditPosted(msg) ? () => openEdit(msg, 'manualFrom') : undefined}
         // HDD-TODO #155 — no status gating (unlike onEdit above): reading a
         // display value is always safe to redirect, regardless of row status.
         onOverride={() => requestAccountOverride(msg.resolvedFrom)}
@@ -711,7 +728,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
           value={value}
           categoryLabel={categoryLabel}
           labelPending={isMerchantDriven && !matched && !accountLookupReady}
-          onEdit={(msg.status === 'approved' || msg.status === 'edit_failed') ? () => openEdit(msg, 'manualTo') : undefined}
+          onEdit={canEditPosted(msg) ? () => openEdit(msg, 'manualTo') : undefined}
           onOverride={() => requestAccountOverride(value)}
         />
       );
@@ -804,11 +821,10 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
               category={msg.category}
               tags={msg.tags}
               splits={msg.splits}
-              // #97's canEditPosted gate (approved/edit_failed only) —
-              // mirrors AccountCell's own onEdit prop a few lines up in
+              // #97's canEditPosted gate — mirrors AccountCell's own onEdit prop a few lines up in
               // this file, same precedent.
-              onCategoryClick={(msg.status === 'approved' || msg.status === 'edit_failed') ? () => openEdit(msg, 'category') : undefined}
-              onTagsClick={(msg.status === 'approved' || msg.status === 'edit_failed') ? () => openEdit(msg, 'tags') : undefined}
+              onCategoryClick={canEditPosted(msg) ? () => openEdit(msg, 'category') : undefined}
+              onTagsClick={canEditPosted(msg) ? () => openEdit(msg, 'tags') : undefined}
             />
           </span>
         )
@@ -828,10 +844,10 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         { text: 'Edit failed', value: 'edit_failed' },
         { text: 'Deleted', value: 'deleted' },
       ],
-      onFilter: (value, msg) => msg.status === value,
+      onFilter: (value, msg) => shownStatus(msg) === value,
       render: (_, msg) => {
         let tag;
-        if (msg.status === 'auto_approved') {
+        if (shownStatus(msg) === 'auto_approved') {
           tag = <Tag color="gold" style={STATUS_PILL_TAG_STYLE}>Auto</Tag>;
         } else if (msg.status === 'edit_failed') {
           // Distinct from post_failed (ReviewTable) — this row already has a
@@ -842,8 +858,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         } else {
           tag = <Tag color="success" style={STATUS_PILL_TAG_STYLE}>Approved</Tag>;
         }
-        if (!hasApiCallData(msg)) return tag;
-        return (
+        const pill = !hasApiCallData(msg) ? tag : (
           <StatusPillButton
             onClick={() => setApiCallTarget(msg)}
             title="Click to inspect the Firefly API call"
@@ -851,14 +866,26 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
             {tag}
           </StatusPillButton>
         );
+        if (!editedAuto(msg)) return pill;
+        // #275 — same ✏️ + tooltip idiom as TrailLine's "Auto-approved ✏️".
+        const why = msg.editedAutoApproveKind === 'type'
+          ? 'Auto-approved by the message type'
+          : msg.autoApproveRule
+            ? autoApproveEntryTip(msg.autoApproveRule, msg.extractedAmount, resolvedCurrencyText(msg.extractedCurrency, currencyOverrides))
+            : 'Auto-approved by an entry (since deleted)';
+        return (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            {pill}
+            <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{`${why}\nEdited after auto-approval`}</span>} trigger={['hover', 'click']}>
+              <span data-testid="status-edited-auto" aria-label="Edited after auto-approval" style={{ cursor: 'help' }}>✏️</span>
+            </Tooltip>
+          </span>
+        );
       },
     },
-    // HDD-TODO #97 — edit/delete an already-posted transaction. The guard
-    // (canEditPosted below) only offers Edit/Delete on 'approved' or
-    // 'edit_failed'. auto_approved rows have a live Firefly transaction and the
-    // backend now accepts them too; they stay hidden here by the owner's
-    // default (a UI choice, not a backend refusal). 'deleted' rows have
-    // nothing left to edit/delete.
+    // HDD-TODO #97 — edit/delete an already-posted transaction. Edit:
+    // canEditPosted (#275 adds posted auto_approved rows). Delete / Send back:
+    // canRemovePosted below. 'deleted' rows have nothing left to edit/delete.
     {
       title: 'Actions',
       key: 'actions',
@@ -879,10 +906,11 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
         const isDeletingThis = deletingId === msg.id;
         const isSendingBackThis = sendingBackId === msg.id;
         const rowBusy = isDeletingThis || isSendingBackThis;
-        const canEditPosted = msg.status === 'approved' || msg.status === 'edit_failed';
+        const canEdit = canEditPosted(msg);
         // HDD-TODO #256 — Send back / Delete also for a posted row an Auto approve entry approved
-        // (Edit stays off auto_approved rows, as before).
-        const canRemovePosted = canEditPosted || (msg.status === 'auto_approved' && !!msg.autoApproveRule && !!msg.fireflyTransactionId);
+        // (not for one its message type auto-approved: isRemovablePosted in actions.ts).
+        const canRemovePosted = msg.status === 'approved' || msg.status === 'edit_failed'
+          || (msg.status === 'auto_approved' && !!msg.autoApproveRule && !!msg.fireflyTransactionId);
         return (
           <span style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
             {/* HDD-TODO — merged in from the removed standalone View SMS
@@ -915,8 +943,8 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
             {/* HDD-TODO #116 — Diagnose match is independent of the edit/
                 delete-posted gating above: it's diagnostic (never touches the
                 live Firefly transaction), so it stays available regardless
-                of row status, including 'auto_approved'/'deleted' rows that
-                canEditPosted excludes. */}
+                of row status, including 'deleted' rows that canEditPosted
+                excludes. */}
             <Dropdown
               trigger={['click']}
               // HDD-TODO #119 — see ReviewTable's identical Dropdown for why:
@@ -929,7 +957,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
                   // HDD-TODO #150 — Edit/Delete used to be standalone visible
                   // buttons (Delete was already mobile-only-menu'd by #149);
                   // both now live in the ⋮ menu on every viewport instead.
-                  ...(canEditPosted ? [{ key: 'edit', label: 'Edit the posted transaction', icon: <EditOutlined /> }] : []),
+                  ...(canEdit ? [{ key: 'edit', label: 'Edit the posted transaction', icon: <EditOutlined /> }] : []),
                   // #217 — nothing to diagnose on a row that never went through the parser.
                   ...(isManualTxRow(msg) ? [] : [{ key: 'diagnose', label: 'Diagnose match', icon: <BugOutlined /> }]),
                   // HDD-TODO #149 — mobile-only View SMS menu item removed
@@ -1044,7 +1072,7 @@ export function HistoryTable({ initialMessages, fireflyUrl, currencyOverrides: i
     const saved = await fetchAutoTagRuleSource(messageId);
     const detail = saved && autoTagDetailFromRow(saved, focus);
     if (!detail) {
-      void notify.error('Saved, but this transaction\'s details couldn\'t be read back — open Settings → Auto tag to add the rule by hand.');
+      void notify.error('Saved, but this transaction\'s details couldn\'t be read back — open Settings → Rules to add the line by hand.');
       return;
     }
     requestAutoTagRule(detail);

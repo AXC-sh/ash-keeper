@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { autoTagPreviewText, type AutoTagApplyResult } from './SettingsPopup.js';
+import { autoTagPreviewText, type AutoTagApplyResult } from './settings-styles.js';
 
 // pins the Auto tag retro-apply strip's exact sentences against
 // the REAL autoTagPreviewText, not a reimplementation of it: a test that

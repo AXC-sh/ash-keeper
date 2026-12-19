@@ -12,7 +12,7 @@ export const AUTO_TAG_RULE_EVENT = 'ashkeeper:open-auto-tag-rule';
 export interface AutoTagRuleEventDetail {
   typeId: number | null;
   // Display label for the message type — "<name> (<bankSlug>)", matching
-  // the Auto tag pane's own <select> option labels. Carried so the pane can
+  // the Rules pane's message type option labels. Carried so the pane can
   // show the prefilled type immediately, before its own
   // GET /api/message-types has resolved; without it the <select> would sit
   // blank for the first frames of a dialog opened specifically to show a
@@ -21,7 +21,7 @@ export interface AutoTagRuleEventDetail {
   // Owner Decision 4 — these are the row's `ingestResolvedFrom` /
   // `ingestResolvedTo`, NOT `resolvedFrom`/`resolvedTo`. The ingest* pair is
   // tier-0-excluded: card mappings, the type's static defaults and the
-  // global account_overrides redirect all apply, the per-message manual
+  // global alias (Rule SMS name) redirect all apply, the per-message manual
   // From/To redirect does not. That is exactly what matchAutoTagRules
   // matches on, and resolve-accounts.test.ts pins the two together so a
   // drift fails a unit test instead of producing a rule that silently never
@@ -29,7 +29,7 @@ export interface AutoTagRuleEventDetail {
   //
   // Both are computed server-side by attachResolvedFrom/attachResolvedTo and
   // shipped on the row. Do NOT reintroduce any client-side derivation of
-  // them — see .claude/skills/derived-server-value-not-invertible-client-side.
+  // them — see the derived-server-value-not-invertible-client-side skill.
   fromAccount: string | null;
   toAccount: string | null;
   // From the LIVE editDraft, not the saved message row — the flow is "I just
@@ -39,7 +39,7 @@ export interface AutoTagRuleEventDetail {
   focus: 'category' | 'tags';
   // Date.now(), not just a dedupe key — same rationale as
   // account-override-event.ts's: clicking the shortcut again for a
-  // *different* message while Settings is already open on the Auto tag pane
+  // *different* message while Settings is already open on the Rules pane
   // needs to re-fire the prefill effect even though the pane itself doesn't
   // unmount. A payload built only from the rule's own fields wouldn't change
   // if the user clicked the same field twice in a row.

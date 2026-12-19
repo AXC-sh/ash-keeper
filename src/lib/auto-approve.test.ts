@@ -1,4 +1,4 @@
-// HDD-TODO #256 — auto-approve rules anchored on an alias (account_overrides).
+// HDD-TODO #256, #278 — auto approve on a Rule (rules row).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import { eq } from 'drizzle-orm';
 import * as schema from '../db/schema.js';
-import { banks, messageTypes, messages, settings, accountOverrides, autoApproveRules, autoTagRules } from '../db/schema.js';
+import { banks, messageTypes, messages, settings, rules } from '../db/schema.js';
+import { addAlias as addAliasRow, addTagLine, ensureRule } from './test-rules.js';
+import { loadAliases } from './rules.js';
 import { ingest } from './pipeline.js';
 import { findAutoApproveRule, attachAutoApproveTrail, findWaitingForRule } from './auto-approve.js';
 import {
@@ -47,14 +49,15 @@ function seed(db: Db, opts: { direction?: 'withdrawal' | 'deposit' | 'dynamic' }
   return type;
 }
 
+// #278 — returns the alias's Rule id; addRule turns that Rule's approve on.
 function addAlias(db: Db, original: string, alias: string): number {
-  return db.insert(accountOverrides).values({ originalAccountName: original, overrideAccountName: alias, createdAt: 1 })
-    .returning().all()[0].id;
+  return addAliasRow(db, original, alias).ruleId;
 }
 
-function addRule(db: Db, accountOverrideId: number, extra: Partial<typeof autoApproveRules.$inferInsert> = {}): number {
-  return db.insert(autoApproveRules).values({ accountOverrideId, maxAmount: null, createdAt: 1, updatedAt: 1, ...extra })
-    .returning().all()[0].id;
+function addRule(db: Db, ruleId: number, extra: { maxAmount?: string | null; enabled?: boolean } = {}): number {
+  db.update(rules).set({ autoApprove: extra.enabled ?? true, autoApproveMaxAmount: extra.maxAmount ?? null })
+    .where(eq(rules.id, ruleId)).run();
+  return ruleId;
 }
 
 function msgRow(db: Db, typeId: number, fields: Partial<typeof messages.$inferInsert> = {}) {
@@ -100,9 +103,27 @@ describe('findAutoApproveRule', () => {
     expect(m).toMatchObject({ side: 'from', rule: { id: rule } });
   });
 
+  // #278 Q4 (owner): "Yes, any matching name" — a Rule with no SMS
+  // names approves a row whose resolved To (or From) is its name.
+  it('a Rule with no SMS names approves a row whose resolved name equals it (Q4)', () => {
+    const toRule = addRule(db, ensureRule(db, 'SAMPLE SHOP'));
+    expect(findAutoApproveRule(msgRow(db, typeId), db)).toMatchObject({ side: 'to', rule: { id: toRule } });
+    db.update(rules).set({ autoApprove: false }).where(eq(rules.id, toRule)).run();
+    const fromRule = addRule(db, ensureRule(db, 'Main Account'));
+    expect(findAutoApproveRule(msgRow(db, typeId), db)).toMatchObject({ side: 'from', rule: { id: fromRule } });
+  });
+
   it('skips a disabled rule', () => {
     addRule(db, addAlias(db, 'SAMPLE SHOP', 'Sample Bakery'), { enabled: false });
-    expect(findAutoApproveRule(msgRow(db, typeId), db)).toEqual({ reason: 'rule is disabled' });
+    addRule(db, addAlias(db, 'OTHER SHOP', 'Other Bakery'));
+    expect(findAutoApproveRule(msgRow(db, typeId), db)).toEqual({ reason: 'no auto-approve Rule for the names on this message' });
+  });
+
+  // #280 — Rules with approve off (aliases, tag lines) don't make every message run the matcher.
+  it('stops early when no Rule has approve on', () => {
+    addAlias(db, 'SAMPLE SHOP', 'Sample Bakery');
+    addRule(db, addAlias(db, 'OTHER SHOP', 'Other Bakery'), { enabled: false });
+    expect(findAutoApproveRule(msgRow(db, typeId), db)).toEqual({ reason: 'no auto-approve rules' });
   });
 
   it('accepts an amount equal to the cap, at a different scale', () => {
@@ -136,7 +157,7 @@ describe('findAutoApproveRule', () => {
 
   it('no alias on either side: no match', () => {
     addRule(db, addAlias(db, 'OTHER SHOP', 'Other Bakery'));
-    expect(findAutoApproveRule(msgRow(db, typeId), db)).toEqual({ reason: 'no rule for the aliases on this message' });
+    expect(findAutoApproveRule(msgRow(db, typeId), db)).toEqual({ reason: 'no auto-approve Rule for the names on this message' });
   });
 });
 
@@ -293,8 +314,7 @@ describe('list trail fields', () => {
   it('carries aliasedTo/aliasedFrom, autoTagged and autoApproveRule', () => {
     const db = makeTestDb();
     const type = seed(db);
-    const aliasId = addAlias(db, 'SAMPLE SHOP', 'Sample Bakery');
-    const rule = addRule(db, aliasId, { maxAmount: '15.000' });
+    const rule = addRule(db, addAlias(db, 'SAMPLE SHOP', 'Sample Bakery'), { maxAmount: '15.000' });
     const a = msgRow(db, type.id, { status: 'auto_approved', autoApproveRuleId: rule, tagsAutoTaggedAt: 5 });
     const b = msgRow(db, type.id, { extractedToAccount: 'UNALIASED' });
     const shaped = [a, b].map((m) => ({
@@ -302,10 +322,10 @@ describe('list trail fields', () => {
       typeFromAccount: type.fromAccount, typeToAccount: type.toAccount, typeCardResolvesSide: type.cardResolvesSide,
       typeDirection: type.direction, typeFromAccountMappingId: null, typeToAccountMappingId: null,
     }));
-    const overrides = db.select().from(accountOverrides).all();
+    const overrides = loadAliases(db);
     const rows = attachAutoApproveTrail(attachResolvedTo(attachResolvedFrom(shaped, [], overrides), [], overrides), db);
     expect(rows[0]).toMatchObject({
-      aliasedTo: { id: aliasId, original: 'SAMPLE SHOP', alias: 'Sample Bakery' }, aliasedFrom: null,
+      aliasedTo: { ruleId: rule, original: 'SAMPLE SHOP', alias: 'Sample Bakery' }, aliasedFrom: null,
       autoTagged: true, autoApproveRule: { id: rule, maxAmount: '15.000' },
     });
     expect(rows[1]).toMatchObject({ aliasedTo: null, autoTagged: false, autoApproveRule: null });
@@ -320,23 +340,43 @@ describe('trail names the entry and the Auto Tag rule (finding 1)', () => {
     addAlias(db, 'SAMPLE SHOP', 'Sample Bakery');
     const fromAlias = addAlias(db, 'Main Account', 'Household Account');
     const rule = addRule(db, fromAlias);
-    db.insert(autoTagRules).values({
+    addTagLine(db, {
       messageTypeId: type.id, fromAccount: 'Household Account', toAccount: 'Sample Bakery',
-      category: '🍽️ Takeout', tags: JSON.stringify(['food']), createdAt: 1, updatedAt: 1,
-    }).run();
+      category: '🍽️ Takeout', tags: JSON.stringify(['food']),
+    });
     const a = msgRow(db, type.id, { status: 'auto_approved', autoApproveRuleId: rule, categoryAutoTaggedAt: 5 });
     const shaped = [{
       ...a,
       typeFromAccount: type.fromAccount, typeToAccount: type.toAccount, typeCardResolvesSide: type.cardResolvesSide,
       typeDirection: type.direction, typeFromAccountMappingId: null, typeToAccountMappingId: null,
     }];
-    const overrides = db.select().from(accountOverrides).all();
+    const overrides = loadAliases(db);
     const [row] = attachAutoApproveTrail(attachResolvedTo(attachResolvedFrom(shaped, [], overrides), [], overrides), db);
     expect(row.aliasedTo).toMatchObject({ alias: 'Sample Bakery' });
-    expect(row.autoApproveRule).toEqual({ id: rule, maxAmount: null, alias: 'Household Account', original: 'Main Account' });
+    expect(row.autoApproveRule).toEqual({ id: rule, maxAmount: null, alias: 'Household Account' });
     expect(row.autoTagRule).toEqual({
       fromAccount: 'Household Account', toAccount: 'Sample Bakery', category: '🍽️ Takeout', tags: ['food'],
     });
+  });
+});
+
+// #280 — an any-From line and an "only From X" line both match a message from
+// X; the category comes from the From-specific one, so the trail credits it.
+describe('trail credits the tag line the category came from', () => {
+  it('only-From line over the older any-From line', () => {
+    const db = makeTestDb();
+    const type = seed(db);
+    addTagLine(db, { messageTypeId: type.id, fromAccount: null, toAccount: 'SAMPLE SHOP', category: 'General', tags: JSON.stringify(['a']) });
+    addTagLine(db, { messageTypeId: type.id, fromAccount: 'Main Account', toAccount: 'SAMPLE SHOP', category: 'Takeout', tags: JSON.stringify(['b']) });
+    const a = msgRow(db, type.id, { categoryAutoTaggedAt: 5 });
+    const shaped = [{
+      ...a,
+      typeFromAccount: type.fromAccount, typeToAccount: type.toAccount, typeCardResolvesSide: type.cardResolvesSide,
+      typeDirection: type.direction, typeFromAccountMappingId: null, typeToAccountMappingId: null,
+    }];
+    const overrides = loadAliases(db);
+    const [row] = attachAutoApproveTrail(attachResolvedTo(attachResolvedFrom(shaped, [], overrides), [], overrides), db);
+    expect(row.autoTagRule).toEqual({ fromAccount: 'Main Account', toAccount: 'SAMPLE SHOP', category: 'Takeout', tags: ['a', 'b'] });
   });
 });
 
@@ -387,7 +427,7 @@ describe('retryFailedPosts obeys the entry (finding 4)', () => {
 
   it('skips a row whose entry is now disabled', async () => {
     const f = mockFirefly();
-    db.update(autoApproveRules).set({ enabled: false }).run();
+    db.update(rules).set({ autoApprove: false }).run();
     const { id } = msgRow(db, typeId, { status: 'post_failed', autoApproveRuleId: rule });
     expect(await retryFailedPosts({ db })).toEqual({ retried: 0, stillFailed: 1 });
     expect(statusOf(id)).toBe('post_failed');
@@ -441,7 +481,7 @@ describe('waiting rows for an entry', () => {
     const other = addRule(db, addAlias(db, 'OTHER SHOP', 'Other Bakery'));
     expect(findWaitingForRule(rule, db)).toEqual([match]);
     expect(findWaitingForRule(other, db)).toHaveLength(1);
-    db.update(autoApproveRules).set({ enabled: false }).where(eq(autoApproveRules.id, rule)).run();
+    db.update(rules).set({ autoApprove: false }).where(eq(rules.id, rule)).run();
     expect(findWaitingForRule(rule, db)).toEqual([]);
   });
 

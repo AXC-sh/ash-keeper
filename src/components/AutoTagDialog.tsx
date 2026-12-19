@@ -34,7 +34,7 @@ interface Result {
 }
 
 async function callApplyPosted(ids: number[], dryRun: boolean): Promise<Result[]> {
-  const res = await fetch('/api/auto-tag-rules/apply-posted', {
+  const res = await fetch('/api/rules/apply-posted', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids, dryRun }),

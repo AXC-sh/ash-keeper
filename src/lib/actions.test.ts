@@ -6,6 +6,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import * as schema from '../db/schema.js';
+import { addAlias, setAutoApprove } from './test-rules.js';
 import { SplitError } from './splits.js';
 import { banks, messageTypes, messages, settings, ignoreRules, cardAccounts } from '../db/schema.js';
 import {
@@ -1395,6 +1396,33 @@ describe('editPostedMessage', () => {
     expect(db.select().from(messages).where(eq(messages.id, prePost)).get()!.customNote).toBeNull();
   });
 
+  // #275 — the edited row remembers it was auto-approved (History shows Auto ✏️).
+  it('stores what auto-approved an edited row (type or entry), through a failed edit and its retry; a plain approved row stays none', async () => {
+    const typeRow = db.select().from(messageTypes).get()!;
+    addAlias(db, 'SHOP', 'Shop');
+    const rule = { id: setAutoApprove(db, 'Shop', null) };
+    const auto = insertApprovedMessage(db, typeRow.id);
+    const byEntry = insertApprovedMessage(db, typeRow.id);
+    db.update(messages).set({ status: 'auto_approved' }).where(eq(messages.id, auto)).run();
+    db.update(messages).set({ status: 'auto_approved', autoApproveRuleId: rule.id }).where(eq(messages.id, byEntry)).run();
+    const plain = insertApprovedMessage(db, typeRow.id);
+    const row = (id: number) => db.select().from(messages).where(eq(messages.id, id)).get()!;
+
+    put.mockResolvedValue({ ok: false, status: 422, statusText: 'Unprocessable Entity', text: async () => 'validation error' } as Response);
+    expect((await editPostedMessage(auto, { customNote: 'a' }, { db })).status).toBe('edit_failed');
+    expect(row(auto).editedAutoApproveKind).toBe('type');
+
+    put.mockResolvedValue({ ok: true, text: async () => JSON.stringify({ data: { id: 'ff-original-1' } }) } as Response);
+    expect((await editPostedMessage(auto, { customNote: 'b' }, { db })).status).toBe('approved');
+    expect(row(auto)).toMatchObject({ status: 'approved', editedAutoApproveKind: 'type' });
+
+    expect((await editPostedMessage(byEntry, { customNote: 'e' }, { db })).status).toBe('approved');
+    expect(row(byEntry)).toMatchObject({ status: 'approved', editedAutoApproveKind: 'entry', autoApproveRuleId: rule.id });
+
+    expect((await editPostedMessage(plain, { customNote: 'c' }, { db })).status).toBe('approved');
+    expect(row(plain).editedAutoApproveKind).toBe('none');
+  });
+
   it('saves the edit locally and re-pushes via PUT to the existing transaction, staying approved on success', async () => {
     const mockFetch = put;
     mockFetch.mockResolvedValue({
@@ -1658,6 +1686,7 @@ describe('sendPostedMessageToReview', () => {
         fireflyRequestPayload: '{"stale":true}',
         fireflyResponseStatus: 200,
         fireflyResponseBody: '{"stale":true}',
+        editedAutoApproveKind: 'entry',
       })
       .where(eq(messages.id, id))
       .run();
@@ -1676,6 +1705,7 @@ describe('sendPostedMessageToReview', () => {
     expect(msg.fireflyResponseStatus).toBeNull();
     expect(msg.fireflyResponseBody).toBeNull();
     expect(msg.computedBaseAmount).toBe('42.500'); // untouched
+    expect(msg.editedAutoApproveKind).toBe('none'); // #275: a later human Approve is not "auto"
   });
 
   it('leaves the row untouched (still approved) when the Firefly delete fails', async () => {
@@ -1969,5 +1999,57 @@ describe('split transactions (HDD-TODO #200)', () => {
       await editPostedMessage(id, { splits: JSON.stringify(SPLIT2) }, { db });
       expect(storedJournalIds(id)).toEqual([undefined, undefined]);
     });
+  });
+});
+
+// #277 — a Review or History date/time edit moves smsTs (History's date) to
+// the date Firefly gets, so the two always match.
+describe('date/time edits move smsTs to the Firefly date (#277)', () => {
+  let db: ReturnType<typeof makeTestDb>;
+  const row = (id: number) => db.select().from(messages).where(eq(messages.id, id)).get()!;
+
+  beforeEach(() => {
+    db = makeTestDb();
+    seedDb(db);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('Review edit: date and time, date only (keeps the row time), time only (keeps the row date)', () => {
+    const typeId = db.select().from(messageTypes).get()!.id;
+    const both = insertPendingMessage(db, typeId);
+    const dateOnly = insertPendingMessage(db, typeId);
+    const timeOnly = insertPendingMessage(db, typeId);
+    db.update(messages).set({ extractedDate: '06-Jun-2031' }).where(eq(messages.id, timeOnly)).run();
+
+    editMessage(both, { extractedDate: '2031-05-01', extractedTime: '08:15' }, { db });
+    editMessage(dateOnly, { extractedDate: '02/05/2031', extractedTime: null }, { db });
+    editMessage(timeOnly, { extractedDate: '06-Jun-2031', extractedTime: '21:05' }, { db });
+
+    expect(row(both).smsTs).toBe('2031-05-01T08:15:00+03:00');
+    expect(row(dateOnly).smsTs).toBe('2031-05-02T10:32:00+03:00');
+    expect(row(timeOnly).smsTs).toBe('2031-06-06T21:05:00+03:00');
+  });
+
+  it('Review edit: re-saving the same date and time, or editing another field, leaves smsTs alone', () => {
+    const typeId = db.select().from(messageTypes).get()!.id;
+    const id = insertPendingMessage(db, typeId);
+    db.update(messages).set({ extractedDate: '01-May-2031', extractedTime: '08:15' }).where(eq(messages.id, id)).run();
+    editMessage(id, { extractedDate: '01-May-2031', extractedTime: '08:15', customNote: 'n' }, { db });
+    expect(row(id).smsTs).toBe(TS);
+  });
+
+  it('History edit: smsTs and the PUT date are the same', async () => {
+    const put = stubFirefly();
+    put.mockResolvedValue({ ok: true, text: async () => JSON.stringify({ data: { id: 'ff-original-1' } }) } as Response);
+    const id = insertApprovedMessage(db, db.select().from(messageTypes).get()!.id);
+
+    expect((await editPostedMessage(id, { extractedDate: '2031-05-03', extractedTime: '07:45' }, { db })).status).toBe('approved');
+
+    const sent = JSON.parse((put.mock.calls[0][1] as RequestInit).body as string).transactions[0].date;
+    expect(row(id).smsTs).toBe('2031-05-03T07:45:00+03:00');
+    expect(sent).toBe(row(id).smsTs);
   });
 });

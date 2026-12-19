@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { servePage } from './review-rows';
+import { freshFetch, servePage } from './review-rows';
 
 // HDD-TODO #243 UI. Read-only: pages are rewritten in flight (SSR props), the
 // edit POST is fulfilled by a stub — nothing is written, nothing is approved.
@@ -147,7 +147,7 @@ test('history: Edit on a dynamic row shows Direction and sends it', async ({ pag
 test('builder: Dynamic option + Firefly-worded tooltip; Banks card shows Dynamic', async ({ page }) => {
   await page.route('**/api/message-types', async (route) => {
     if (route.request().method() !== 'GET') return route.continue();
-    const res = await route.fetch();
+    const res = await freshFetch(route);
     const rows = await res.json();
     if (rows.length) rows[0].direction = 'dynamic';
     await route.fulfill({ response: res, json: rows });

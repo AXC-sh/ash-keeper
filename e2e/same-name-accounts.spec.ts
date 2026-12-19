@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { servePage } from './review-rows';
+import { stubRules, openRules } from './rules-stub';
 
 // #262 — same name across kinds in the Review / History Edit popups' From
 // picker. Read-only: the Firefly account list and the edit routes are stubbed
@@ -96,21 +97,15 @@ for (const [path, name, menuLabel, editRoute, saveLabel] of [
   }
 }
 
-// #262 — Settings → Account overrides: the alias-target picker groups by kind,
-// and picking the liability sends its id. The alias list and POST are stubbed.
+// #262 — Settings → Rules (#278; was Account overrides): the wizard's alias
+// picker groups by kind, and picking the liability sends its id. Rules API stubbed.
 test('settings: alias target picker shows same-named accounts under their kind groups; the pick sends its id', async ({ page }, info) => {
-  const posted: Record<string, unknown>[] = [];
   await page.route('**/api/firefly-accounts', (route) => route.fulfill({ json: [BANK, EXPENSE, LIABILITY] }));
-  await page.route('**/api/account-overrides', async (route) => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON();
-    posted.push(body);
-    await route.fulfill({ status: 201, json: { id: 999, ...body, createdAt: 0 } });
-  });
-  await page.goto('/review');
-  await page.getByTitle('Settings (Ctrl/Cmd+,)').click(HYDRATE);
-  await page.getByRole('button', { name: 'Account overrides', exact: true }).click();
-  await page.getByPlaceholder('Original account name').fill('Placeholder Shop');
+  const api = stubRules(page, { rules: [] });
+  await openRules(page);
+  await page.getByRole('button', { name: 'New rule' }).click(HYDRATE);
+  await page.getByLabel('Name as it appears in the SMS').fill('Placeholder Shop');
+  await page.getByRole('button', { name: 'Next' }).click();
   await page.locator('#ak-account-override-focus-target').click();
   await page.getByPlaceholder('Search or type a new account name…').fill(NAME);
   await expect(group(page, 'Expense Accounts')).toHaveCount(1);
@@ -120,9 +115,14 @@ test('settings: alias target picker shows same-named accounts under their kind g
   await settled(page);
   await page.screenshot({ path: `${SHOTS}/262-settings-alias-grouped-${info.project.name}.png` });
   await group(page, 'Liabilities').click();
-  await page.getByRole('button', { name: 'plus Add', exact: true }).click();
-  await expect.poll(() => posted.length).toBe(1);
-  expect(posted[0]).toEqual({ originalAccountName: 'Placeholder Shop', overrideAccountName: NAME, overrideAccountId: 12 });
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await expect.poll(() => api.sent.length).toBe(1);
+  expect(api.sent[0]).toEqual({
+    method: 'POST', path: '/api/rules',
+    body: { accountName: NAME, accountId: 12, matches: ['Placeholder Shop'], tagLines: [], autoApprove: false, autoApproveMaxAmount: null },
+  });
 });
 
 // #262 M1 — the manual transaction dialog sends the picked accounts' ids.

@@ -3,15 +3,21 @@
 // render, MobileCardList). Only steps that applied are shown.
 import { Tooltip } from 'antd';
 
-export interface TrailAlias { id: number | null; original: string; alias: string }
+export interface TrailAlias { id: number | null; ruleId?: number | null; original: string; alias: string }
 export interface TrailRow {
   status: string;
   extractedAmount: string | null;
   aliasedFrom?: TrailAlias | null;
   aliasedTo?: TrailAlias | null;
   autoTagged?: boolean;
-  autoApproveRule?: { id: number; maxAmount: string | null; alias: string; original: string } | null;
+  autoApproveRule?: { id: number; maxAmount: string | null; alias: string } | null;
   autoTagRule?: { fromAccount: string | null; toAccount: string | null; category: string | null; tags: string[] } | null;
+}
+
+// "Auto-approved by the entry for …" — also the History Status ✏️ tooltip (#275).
+export function autoApproveEntryTip(rule: NonNullable<TrailRow['autoApproveRule']>, amount: string | null, currency: string | null): string {
+  const cap = rule.maxAmount === null ? 'no limit' : `${amount ?? '?'} ≤ ${rule.maxAmount} ${currency ?? ''}`.trim();
+  return `Auto-approved by the entry for ${rule.alias}, ${cap}`;
 }
 
 export function trailSteps(m: TrailRow, currency: string | null): { key: string; label: string; tip: string }[] {
@@ -31,9 +37,7 @@ export function trailSteps(m: TrailRow, currency: string | null): { key: string;
   // a row the rule posted (see messages.auto_approve_rule_id).
   const edited = m.status === 'approved' || m.status === 'edit_failed';
   if (m.autoApproveRule && (m.status === 'auto_approved' || edited)) {
-    const alias = m.autoApproveRule.alias;
-    const cap = m.autoApproveRule.maxAmount === null ? 'no limit' : `${m.extractedAmount ?? '?'} ≤ ${m.autoApproveRule.maxAmount} ${currency ?? ''}`.trim();
-    const tip = `Auto-approved by the entry for ${alias}, ${cap}`;
+    const tip = autoApproveEntryTip(m.autoApproveRule, m.extractedAmount, currency);
     steps.push(edited
       ? { key: 'approved', label: 'Auto-approved ✏️', tip: `${tip}\nEdited after auto-approval` }
       : { key: 'approved', label: 'Auto-approved', tip });

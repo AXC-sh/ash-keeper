@@ -185,6 +185,23 @@ export function normalizeExtractedCurrency(
   return overrides[trimmed] ?? null;
 }
 
+// The `date` buildTransactionPayload sends (precedence explained there). #277 —
+// a Review/History date or time edit also writes this to smsTs, so History
+// and Firefly show the same date.
+export function fireflyDate(message: { smsTs: string; extractedDate?: string | null; extractedTime?: string | null }): string {
+  const normalizedDate = normalizeExtractedDate(message.extractedDate ?? '');
+  const offset = message.smsTs.slice(-6);
+  const smsTimeOfDay = message.smsTs.slice(11, 19);
+  const hasValidTime = !!message.extractedTime && /^\d{2}:\d{2}$/.test(message.extractedTime);
+  if (normalizedDate && hasValidTime) {
+    return `${normalizedDate}T${message.extractedTime}:00${offset}`;
+  } else if (normalizedDate) {
+    return `${normalizedDate}T${smsTimeOfDay}${offset}`;
+  } else {
+    return message.smsTs;
+  }
+}
+
 // Pure payload builder — no I/O, fully testable.
 export function buildTransactionPayload(
   message: MessageForPost,
@@ -228,18 +245,7 @@ export function buildTransactionPayload(
   //      to midnight).
   //   3. extractedDate doesn't parse at all: fall back to the full, unsliced
   //      smsTs (already valid ISO+offset) rather than just its date portion.
-  const normalizedDate = normalizeExtractedDate(message.extractedDate ?? '');
-  const offset = message.smsTs.slice(-6);
-  const smsTimeOfDay = message.smsTs.slice(11, 19);
-  const hasValidTime = !!message.extractedTime && /^\d{2}:\d{2}$/.test(message.extractedTime);
-  let date: string;
-  if (normalizedDate && hasValidTime) {
-    date = `${normalizedDate}T${message.extractedTime}:00${offset}`;
-  } else if (normalizedDate) {
-    date = `${normalizedDate}T${smsTimeOfDay}${offset}`;
-  } else {
-    date = message.smsTs;
-  }
+  const date = fireflyDate(message);
   const base = message.computedBaseAmount ?? message.extractedAmount ?? '0';
 
   const description = type.descriptionTemplate
@@ -573,33 +579,12 @@ export interface FireflyAccount {
 // asset-only restriction covered the card-mapping use case, but the
 // source/destination fields now need Expense/Revenue/Liabilities too.
 export async function listAccounts(url: string, token: string): Promise<FireflyAccount[]> {
-  const out: FireflyAccount[] = [];
-  // Firefly pages even at limit=1000; follow meta.pagination.total_pages so
+  // Firefly pages even at limit=1000; listAllPages follows meta.pagination.total_pages so
   // an account past the first page is never read as "not in Firefly" (#243).
-  for (let page = 1, totalPages = 1; page <= totalPages; page++) {
-    const res = await fireflyFetch(`${url}/api/v1/accounts?limit=1000&page=${page}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-      redirect: 'manual',
-    }, mkConnError);
-    const body = await res.text().catch(() => '');
-    if (!res.ok) {
-      throw new FireflyConnectionError(res.status, withFireflyDetail(`Firefly account list failed: ${res.status} ${res.statusText}`, body));
-    }
-    let data: {
-      data?: Array<{ id: string; attributes: { name: string; type: string; currency_code: string | null } }>;
-      meta?: { pagination?: { total_pages?: number } };
-    };
-    try {
-      data = JSON.parse(body);
-    } catch {
-      throw new FireflyConnectionError(res.status, 'Firefly account list response was not valid JSON');
-    }
-    totalPages = Number(data.meta?.pagination?.total_pages) || 1;
-    for (const a of data.data ?? []) {
-      out.push({ id: a.id, name: a.attributes.name, type: a.attributes.type, currencyCode: a.attributes.currency_code });
-    }
-  }
-  return out;
+  const accounts = await listAllPages<{ id: string; attributes: { name: string; type: string; currency_code: string | null } }>(
+    url, token, '/api/v1/accounts', 'account list',
+  );
+  return accounts.map((a) => ({ id: a.id, name: a.attributes.name, type: a.attributes.type, currencyCode: a.attributes.currency_code }));
 }
 
 // #259 — creates one account (payload from new-account.ts). Throws
@@ -697,4 +682,31 @@ export async function listCurrencies(url: string, token: string): Promise<Firefl
       symbol: c.attributes.symbol,
       decimalPlaces: c.attributes.decimal_places,
     }));
+}
+
+// #273 — every item of a paginated Firefly list (GET only), following
+// meta.pagination.total_pages like listAccounts. `path` starts with /api/v1/
+// and may carry a query string; `what` names the list in error messages.
+export async function listAllPages<T>(url: string, token: string, path: string, what: string): Promise<T[]> {
+  const out: T[] = [];
+  const sep = path.includes('?') ? '&' : '?';
+  for (let page = 1, totalPages = 1; page <= totalPages; page++) {
+    const res = await fireflyFetch(`${url}${path}${sep}limit=1000&page=${page}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      redirect: 'manual',
+    }, mkConnError);
+    const body = await res.text().catch(() => '');
+    if (!res.ok) {
+      throw new FireflyConnectionError(res.status, withFireflyDetail(`Firefly ${what} failed: ${res.status} ${res.statusText}`, body));
+    }
+    let data: { data?: T[]; meta?: { pagination?: { total_pages?: number } } };
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new FireflyConnectionError(res.status, `Firefly ${what} response was not valid JSON`);
+    }
+    totalPages = Number(data.meta?.pagination?.total_pages) || 1;
+    out.push(...(data.data ?? []));
+  }
+  return out;
 }

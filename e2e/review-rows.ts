@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 
 // #269 — made-up Review rows, so specs don't depend on the live queue and nothing
 // touches the DB. One owner for the row shape: the keys are exactly what
@@ -27,7 +27,8 @@ function row(id: number, day: number, over: Record<string, unknown> = {}): Recor
     manualFromAccountId: null, manualToAccountId: null, tokenValues: null, computedBaseAmount: null,
     fireflyTransactionId: null, fireflyPostError: null, fireflyResponseStatus: null, customNote: null,
     category: null, tags: null, splits: null, direction: null, description: null,
-    categoryAutoTaggedAt: null, tagsAutoTaggedAt: null, autoApproveRuleId: null, createdAt: 978332400000 + day,
+    categoryAutoTaggedAt: null, tagsAutoTaggedAt: null, autoApproveRuleId: null, editedAutoApproveKind: 'none',
+    createdAt: 978332400000 + day,
     hasFireflyRequest: false,
     typeName: 'Placeholder Card Purchase', typeFromAccount: null, typeToAccount: 'Placeholder Payee',
     typeCardResolvesSide: 'source', typeDirection: 'withdrawal', typeFromAccountMappingId: null,
@@ -56,20 +57,31 @@ export const HISTORY_ROWS = REVIEW_ROWS.map((r) => ({ ...r, status: 'approved', 
 export const reviewRowsFor = (url: string, rows = REVIEW_ROWS) =>
   rows.filter((r) => r.status === new URL(url).searchParams.get('status'));
 
-// Serves `path` from the dev server through `edit`. On /review the page's own (live) rows are
-// swapped for `rows` first, so `edit` rewrites those, and the row refetch answers with `rows`.
-export async function servePage(page: Page, path: string, edit: (html: string) => string = (h) => h, rows = REVIEW_ROWS) {
-  if (path === '/review') {
-    await page.route('**/api/messages?status=*', (route) => route.fulfill({ json: reviewRowsFor(route.request().url(), rows) }));
+// The island prop serialised right after initialMessages, per page.
+const NEXT_PROP: Record<string, string> = { '/review': 'preferredCurrency', '/history': 'fireflyUrl' };
+
+// #T1. route.fetch on a connection of its own. Playwright's agent keeps idle keep-alive sockets with no
+// expiry; the dev server closes them at 6 s idle (Keep-Alive: timeout=5), and a fetch that picks one as it
+// closes fails with "route.fetch: read ECONNRESET" (seen under load). Connection: close means none is reused.
+export const freshFetch = (route: Route) => route.fetch({ headers: { ...route.request().headers(), connection: 'close' } });
+
+// Serves `path` from the dev server through `edit`. On /review (always) and on /history (when
+// `rows` is given) the page's own (live) rows are swapped for `rows` first, so `edit` rewrites
+// those, and the row refetch answers with `rows`.
+export async function servePage(page: Page, path: string, edit: (html: string) => string = (h) => h, rows?: Record<string, unknown>[]) {
+  const list = rows ?? (path === '/review' ? REVIEW_ROWS : undefined);
+  if (list) {
+    await page.route('**/api/messages?status=*', (route) => route.fulfill({ json: reviewRowsFor(route.request().url(), list) }));
   }
   await page.route(`**${path}`, async (route) => {
-    const res = await route.fetch();
+    const res = await freshFetch(route);
     let html = await res.text();
-    if (path === '/review') {
+    if (list) {
       const before = html;
-      html = html.replace(/&quot;initialMessages&quot;:\[1,\[.*?\]\],&quot;preferredCurrency&quot;/, () =>
-        `&quot;initialMessages&quot;:${esc(ser(rows))},&quot;preferredCurrency&quot;`);
-      if (html === before) throw new Error('servePage: initialMessages prop not found in /review');
+      const next = NEXT_PROP[path];
+      html = html.replace(new RegExp(`&quot;initialMessages&quot;:\\[1,\\[.*?\\]\\],&quot;${next}&quot;`), () =>
+        `&quot;initialMessages&quot;:${esc(ser(list))},&quot;${next}&quot;`);
+      if (html === before) throw new Error(`servePage: initialMessages prop not found in ${path}`);
     }
     await route.fulfill({ response: res, body: edit(html) });
   });

@@ -9,27 +9,13 @@ import { useBalanceObfuscation, setBalanceObfuscation } from './useBalanceObfusc
 // existing one.
 export function BalanceObfuscationToggle() {
   const obfuscated = useBalanceObfuscation();
-  const idleColor = obfuscated ? 'var(--color-ember)' : 'var(--color-muted)';
 
   return (
     <button
       onClick={() => setBalanceObfuscation(!obfuscated)}
       title={obfuscated ? 'Show balances and amounts' : 'Hide balances and amounts'}
       aria-pressed={obfuscated}
-      style={{
-        background: 'none',
-        border: 'none',
-        color: idleColor,
-        cursor: 'pointer',
-        fontSize: '1.1rem',
-        padding: '16px 8px',
-        lineHeight: 1,
-        transition: 'color 0.15s',
-        display: 'inline-flex',
-        alignItems: 'center',
-      }}
-      onMouseOver={(e: MouseEvent) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--color-text)'; }}
-      onMouseOut={(e: MouseEvent) => { (e.currentTarget as HTMLButtonElement).style.color = idleColor; }}
+      className="ak-header-icon-btn"
     >
       {obfuscated ? <EyeInvisibleOutlined /> : <EyeOutlined />}
     </button>

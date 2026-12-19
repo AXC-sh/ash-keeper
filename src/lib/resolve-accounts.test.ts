@@ -10,6 +10,7 @@ import {
   type AccountOverrideRow,
   type RowForResolution,
 } from './resolve-accounts.js';
+import { compileSmsName } from './rules.js';
 
 // Shared empty-overrides fixture for every existing (pre-HDD-TODO-#154) test
 // case — asserts those cases' tier-0..4 behavior is completely unchanged
@@ -931,5 +932,39 @@ describe('#204 deposit from_account literal source', () => {
   });
   it('manual override still wins', () => {
     expect(resolveMessageAccounts(row({ manualFromAccount: 'Manual' }), [], []).source).toBe('Manual');
+  });
+});
+
+// #278 Q9 (owner): "{branch} counts as a token only if 'branch' is
+// in the Tokens list ... If an exact name and a pattern both match, the exact
+// name wins, then the oldest pattern."
+describe('resolveMessageAccounts — Rule SMS name {token} patterns (#278 Q9)', () => {
+  const tokens = new Map([['branch', '\\d+'], ['any', '\\S+']]);
+  const alias = (id: number, smsName: string, rule: string): AccountOverrideRow =>
+    ({ id, ruleId: id, originalAccountName: smsName, overrideAccountName: rule, pattern: compileSmsName(smsName, tokens) });
+  const row = (to: string): RowForResolution => ({
+    bankSlug: 'b', extractedCard: null, extractedFromAccount: null, extractedToAccount: to,
+    typeFromAccount: 'Main', typeToAccount: null, typeCardResolvesSide: 'none', typeDirection: 'withdrawal',
+    typeFromAccountMappingId: null, typeToAccountMappingId: null,
+    manualFromAccount: null, manualFromAccountMappingId: null, manualToAccount: null, manualToAccountMappingId: null,
+  });
+  const to = (sms: string, aliases: AccountOverrideRow[]) => resolveMessageAccounts(row(sms), [], aliases).destination;
+
+  it('a known token matches its shape only; an unknown {name} is literal text', () => {
+    const aliases = [alias(1, 'SUPER MART {branch}', 'Supermart'), alias(2, 'CAFE {nope}', 'Cafe')];
+    expect(to('SUPER MART 12', aliases)).toBe('Supermart');
+    expect(to('SUPER MART X', aliases)).toBe('SUPER MART X');
+    expect(to(' SUPER MART 7 ', aliases)).toBe('Supermart');
+    expect(to('CAFE 1', aliases)).toBe('CAFE 1');
+    expect(to('CAFE {nope}', aliases)).toBe('Cafe');
+    // Regex characters in the literal part are literal.
+    expect(to('SUPER.MART 1', [alias(1, 'SUPER.MART {branch}', 'Dot')])).toBe('Dot');
+    expect(to('SUPERXMART 1', [alias(1, 'SUPER.MART {branch}', 'Dot')])).toBe('SUPERXMART 1');
+  });
+
+  it('an exact name wins over an older pattern; among patterns the oldest wins', () => {
+    const aliases = [alias(1, 'SUPER {any}', 'Old pattern'), alias(2, 'SUPER {branch}', 'New pattern'), alias(3, 'SUPER 5', 'Exact')];
+    expect(to('SUPER 5', aliases)).toBe('Exact');
+    expect(to('SUPER 6', aliases)).toBe('Old pattern');
   });
 });

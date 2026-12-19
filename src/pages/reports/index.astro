@@ -1,0 +1,11 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import { ReportsList } from '../../components/ReportsPane.jsx';
+import TableSkeleton from '../../components/TableSkeleton.astro';
+---
+
+<AppLayout title="Reports">
+  <h2 style="font-size:1.1rem;font-weight:600;color:var(--color-text);margin-bottom:20px;">Reports</h2>
+  <TableSkeleton />
+  <ReportsList client:only="preact" />
+</AppLayout>

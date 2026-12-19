@@ -277,37 +277,45 @@ export function DateRangeFilterDropdown({
     })()
     : null;
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(initial);
+  const buttons = (
+    <Space>
+      <Button
+        type="primary"
+        icon={<CheckOutlined />}
+        size="small"
+        style={{ width: 90 }}
+        onClick={() => {
+          setSelectedKeys(range ? [encodeDateRange(range[0], range[1])] : []);
+          confirm();
+        }}
+      >
+        Apply
+      </Button>
+      <Button
+        icon={<ClearOutlined />}
+        size="small"
+        style={{ width: 90 }}
+        onClick={() => { setRange(null); clearFilters?.(); confirm(); }}
+      >
+        Reset
+      </Button>
+    </Space>
+  );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, ...containerStyle(sheet) }} onKeyDown={(e: KeyboardEvent) => e.stopPropagation()}>
       <RangePicker
         style={sheet ? { width: '100%' } : undefined}
+        // #276 option B — on the phone sheet the calendar opens above the field, so Apply/Reset
+        // stay in their usual place under it, uncovered; it may cover the sheet's title and ×.
+        placement={sheet ? 'topLeft' : undefined}
+        // #276 — the phone sheet shows one month (global.css .ak-range-one-month).
+        classNames={sheet ? { popup: { root: 'ak-range-one-month' } } : undefined}
         value={range}
         onChange={(dates: [Dayjs | null, Dayjs | null] | null) => {
           setRange(dates && dates[0] && dates[1] ? [dates[0], dates[1]] : null);
         }}
       />
-      <Space>
-        <Button
-          type="primary"
-          icon={<CheckOutlined />}
-          size="small"
-          style={{ width: 90 }}
-          onClick={() => {
-            setSelectedKeys(range ? [encodeDateRange(range[0], range[1])] : []);
-            confirm();
-          }}
-        >
-          Apply
-        </Button>
-        <Button
-          icon={<ClearOutlined />}
-          size="small"
-          style={{ width: 90 }}
-          onClick={() => { setRange(null); clearFilters?.(); confirm(); }}
-        >
-          Reset
-        </Button>
-      </Space>
+      {buttons}
     </div>
   );
 }

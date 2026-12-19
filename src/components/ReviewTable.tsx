@@ -136,7 +136,7 @@ interface Message {
   // resolvedFrom/resolvedTo on exactly the rows carrying a per-message
   // manual From/To redirect, and they are what matchAutoTagRules matches
   // on, so the ⚡ rule-prefill button reads these and never the display
-  // pair. A global account_overrides redirect IS included here — it was
+  // pair. A global alias (Rule SMS name) redirect IS included here — it was
   // already in force when the message was classified, so it is not tier 0.
   ingestResolvedFrom: string | null;
   ingestResolvedTo: string | null;
@@ -895,10 +895,11 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
   function autoApproveFor(msg: Message, side: 'from' | 'to'): (() => void) | undefined {
     const a = side === 'to' ? msg.aliasedTo : msg.aliasedFrom;
     const aliasId = a?.id;
-    if (!a || aliasId == null || aliasIdsWithRule.has(aliasId)) return undefined;
+    const ruleId = a?.ruleId;
+    if (!a || aliasId == null || ruleId == null || aliasIdsWithRule.has(aliasId)) return undefined;
     const amount = isForeignCurrency(msg.extractedCurrency, preferredCurrency, currencyOverrides) ? msg.computedBaseAmount : msg.extractedAmount;
     return () => requestAutoApprove({
-      accountOverrideId: aliasId, original: a.original, alias: a.alias,
+      ruleId, alias: a.alias,
       maxAmount: amount && /^\d+(\.\d+)?$/.test(amount) ? amount : null,
     });
   }
@@ -1589,9 +1590,9 @@ export function ReviewTable({ initialMessages, preferredCurrency, currencyOverri
     const detail = saved && autoTagDetailFromRow(saved, focus);
     if (!detail) {
       // The edit is committed either way, so this is never data loss — but
-      // say so rather than opening an empty Auto tag pane with no
+      // say so rather than opening Settings → Rules with no
       // explanation.
-      void notify.error('Saved, but this transaction\'s details couldn\'t be read back — open Settings → Auto tag to add the rule by hand.');
+      void notify.error('Saved, but this transaction\'s details couldn\'t be read back — open Settings → Rules to add the line by hand.');
       return;
     }
     requestAutoTagRule(detail);

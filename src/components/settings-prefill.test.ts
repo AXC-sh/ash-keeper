@@ -33,9 +33,9 @@ const override: SettingsPrefill = { kind: 'account-override', detail: overrideDe
 const autoTag: SettingsPrefill = { kind: 'auto-tag', detail: autoTagDetail };
 
 describe('auto-approve prefill', () => {
-  const aa: SettingsPrefill = { kind: 'auto-approve', detail: { accountOverrideId: 4, original: 'a', alias: 'b', maxAmount: '1.000', token: 3 } };
-  it('routes to its pane and focuses the Add button', () => {
-    expect(initialPaneForPrefill(aa)).toBe('auto-approve');
+  const aa: SettingsPrefill = { kind: 'auto-approve', detail: { ruleId: 4, alias: 'b', maxAmount: '1.000', token: 3 } };
+  it('routes to Rules (#278) and focuses the Rule\'s auto approve switch', () => {
+    expect(initialPaneForPrefill(aa)).toBe('rules');
     expect(focusTargetForPrefill(aa)).toEqual({ id: 'ak-auto-approve-focus-target', action: 'focus' });
   });
 });
@@ -46,28 +46,20 @@ describe('initialPaneForPrefill', () => {
     expect(initialPaneForPrefill(undefined)).toBe('appearance');
   });
 
-  it('routes each prefill kind to its own pane', () => {
-    expect(initialPaneForPrefill(override)).toBe('account-overrides');
-    expect(initialPaneForPrefill(autoTag)).toBe('auto-tag');
+  // #278 — the alias and auto tag sources both open the one Rules pane.
+  it('routes the alias and auto tag prefills to Rules', () => {
+    expect(initialPaneForPrefill(override)).toBe('rules');
+    expect(initialPaneForPrefill(autoTag)).toBe('rules');
   });
 
   it('has no precedence between the kinds — only the slot decides', () => {
-    // The regression, stated as a property: an auto-tag prefill routes to
-    // the auto-tag pane no matter that an account-override request happened
-    // earlier in the session. With one slot the earlier one is simply gone,
-    // which is the point; a chain over two states would answer
-    // 'account-overrides' here.
-    let slot: SettingsPrefill | null = override;
-    slot = autoTag;
-    expect(initialPaneForPrefill(slot)).toBe('auto-tag');
-
-    // And symmetrically, so this isn't just "the last branch wins".
+    // #278: both now land on Rules; what still differs per kind is the focus
+    // target (below). A prefill-less open after either one still lands on
+    // Appearance — the mirror bug, where a gear click reopened on a stale
+    // prefilled rule.
     let other: SettingsPrefill | null = autoTag;
     other = override;
-    expect(initialPaneForPrefill(other)).toBe('account-overrides');
-
-    // A prefill-less open after either one still lands on Appearance — the
-    // mirror bug, where a gear click reopened on a stale prefilled rule.
+    expect(focusTargetForPrefill(other)?.id).toBe('ak-account-override-focus-target');
     other = null;
     expect(initialPaneForPrefill(other)).toBe('appearance');
   });

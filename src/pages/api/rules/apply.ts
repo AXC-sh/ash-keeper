@@ -1,12 +1,14 @@
 import type { APIRoute } from 'astro';
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { db } from '../../../db/index.js';
-import { messages, autoTagRules } from '../../../db/schema.js';
+import { messages, ruleTagLines } from '../../../db/schema.js';
 import { applyAutoTagRules, buildAutoTagContext } from '../../../lib/auto-tag.js';
 import { broadcastMessage } from '../../../lib/sse.js';
 
-// Auto-tag rules — retro-apply: fill in category/tags on messages that were
-// already waiting when a rule was created. Decision 1 seeds at
+// Auto-tag rules (#278: Rule tag lines; was /api/auto-tag-rules/apply) —
+// retro-apply: fill in category/tags on messages that were already waiting
+// when a tag line was created. Body: { dryRun?, ruleId?, tagLineId? } —
+// ruleId scopes to one Rule's tag lines, tagLineId to one line. Decision 1 seeds at
 // classification time, which by construction cannot reach a message that
 // arrived first; this is the other half of that decision, not a separate
 // feature.
@@ -48,25 +50,29 @@ export const POST: APIRoute = async ({ request }) => {
   }
   const dryRun = body.dryRun === true;
 
-  let ruleId: number | undefined;
-  if ('ruleId' in body && body.ruleId !== null && body.ruleId !== undefined) {
-    const value = body.ruleId;
+  const scope: { ruleId?: number; tagLineId?: number } = {};
+  for (const key of ['ruleId', 'tagLineId'] as const) {
+    const value = body[key];
+    if (value === null || value === undefined) continue;
     if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
-      return new Response('ruleId must be an integer', { status: 400 });
+      return new Response(`${key} must be an integer`, { status: 400 });
     }
-    const exists = db.select({ id: autoTagRules.id }).from(autoTagRules).where(eq(autoTagRules.id, value)).get();
+    const column = key === 'ruleId' ? ruleTagLines.ruleId : ruleTagLines.id;
+    const exists = db.select({ id: ruleTagLines.id }).from(ruleTagLines).where(eq(column, value)).get();
     if (!exists) return new Response('Not found', { status: 404 });
-    ruleId = value;
+    scope[key] = value;
   }
 
-  // One context for the whole run — rules once, account_overrides once,
+  // One context for the whole run — tag lines once, aliases once,
   // card_accounts grouped by bank once — instead of four queries per row.
   const ctx = buildAutoTagContext(db);
   // Scoping to a single rule is done by narrowing the context, so the
   // matcher's own merge semantics still apply unchanged to whatever is left.
-  const scoped = ruleId !== undefined
-    ? { ...ctx, rules: ctx.rules.filter((r) => r.id === ruleId) }
-    : ctx;
+  const scoped = {
+    ...ctx,
+    rules: ctx.rules.filter((r) => (scope.ruleId === undefined || r.ruleId === scope.ruleId)
+      && (scope.tagLineId === undefined || r.id === scope.tagLineId)),
+  };
 
   const candidates = db
     .select({ id: messages.id, status: messages.status })

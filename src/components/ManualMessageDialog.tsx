@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'preact/hooks';
-import { Modal, Drawer } from 'antd';
+import { Modal, Drawer, DatePicker } from 'antd';
+import type { Dayjs } from 'dayjs';
 import { CloseOutlined, PlusOutlined } from '@ant-design/icons';
 import { useIsMobile } from './useIsMobile.js';
 import { useSwipeToClose } from './useSwipeToClose.js';
@@ -35,6 +36,7 @@ export function ManualMessageDialog({ onClose }: { onClose: () => void }) {
   const [types, setTypes] = useState<MessageType[]>([]);
   const [bankSlug, setBankSlug] = useState('');
   const [sms, setSms] = useState('');
+  const [date, setDate] = useState<Dayjs | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ManualIngestResult | null>(null);
@@ -64,7 +66,9 @@ export function ManualMessageDialog({ onClose }: { onClose: () => void }) {
       const res = await fetch('/api/manual-message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bank: bankSlug, sms }),
+        // #277 — ts only when the Date field is filled; the typed wall-clock is
+        // Amman time, in the smsTs convention (manual-ts-offset-convention).
+        body: JSON.stringify({ bank: bankSlug, sms, ...(date && { ts: `${date.format('YYYY-MM-DDTHH:mm')}:00+03:00` }) }),
       });
       if (!res.ok) {
         setError(await res.text());
@@ -127,6 +131,24 @@ export function ManualMessageDialog({ onClose }: { onClose: () => void }) {
               padding: '8px 10px', color: 'var(--color-text)', fontSize: '0.875rem', resize: 'vertical',
             }}
           />
+        </div>
+
+        <div style={{ marginBottom: '16px' }}>
+          <label style={{ display: 'block', color: 'var(--color-label)', fontSize: '0.75rem', marginBottom: '4px' }}>
+            Date
+          </label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 12px' }}>
+            <DatePicker
+              showTime={{ format: 'HH:mm' }}
+              format="YYYY-MM-DD HH:mm"
+              placeholder="YYYY-MM-DD HH:mm"
+              value={date}
+              onChange={(d: Dayjs | null) => setDate(d)}
+              classNames={{ popup: { root: isMobile ? 'ak-datetime-phone' : undefined } }}
+              style={{ width: '220px' }}
+            />
+            <span style={{ color: 'var(--color-muted)', fontSize: '0.75rem' }}>(empty = from the SMS, else now)</span>
+          </div>
         </div>
 
         {error && (

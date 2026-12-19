@@ -253,6 +253,34 @@
       "when": 1794056648393,
       "tag": "0035_template_card_account_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1795776915989,
+      "tag": "0036_edited_after_auto_approve",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1795782864298,
+      "tag": "0037_auto_approve_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1797155695394,
+      "tag": "0038_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1797609182242,
+      "tag": "0039_reports",
+      "breakpoints": true
     }
   ]
 }

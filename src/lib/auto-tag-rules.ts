@@ -1,6 +1,6 @@
-// Auto-tag rules — route-boundary validation/normalization for the auto-tag rule
-// registry, shared by POST /api/auto-tag-rules and PUT
-// /api/auto-tag-rules/[id]. Lives in src/lib (not beside the routes)
+// Auto-tag rules — route-boundary validation/normalization for a Rule's tag
+// lines (#278), shared by POST /api/rules, POST /api/rules/[id]/tag-lines and
+// PUT /api/rules/[id]/tag-lines/[lineId]. Lives in src/lib (not beside the routes)
 // following api-params.ts's precedent: a file under src/pages becomes a
 // route, and a shared helper is not one.
 //
@@ -12,8 +12,8 @@
 
 export interface NormalizedRuleFields {
   messageTypeId: number;
-  fromAccount: string;
-  toAccount: string;
+  // null = any From (#278: "Each auto tag line can add 'only From X'").
+  fromAccount: string | null;
   category: string | null;
   // Raw JSON text ready for the column, or null.
   tags: string | null;
@@ -51,17 +51,21 @@ export function normalizeCategory(value: unknown): { error: string } | { categor
 // than stored as a no-op the user would have to debug later.
 export const NOTHING_TO_SET_ERROR = 'A rule must set a category, tags, or both';
 
+// Absent, null or blank = any From; otherwise the trimmed name.
+function normalizeFrom(value: unknown): string | null | { error: string } {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') return { error: 'fromAccount must be a string or null' };
+  return value.trim() || null;
+}
+
 export function normalizeNewRule(body: Record<string, unknown>): RuleNormalizeResult<NormalizedRuleFields> {
   const messageTypeId = body.messageTypeId;
   if (typeof messageTypeId !== 'number' || !Number.isInteger(messageTypeId) || messageTypeId <= 0) {
     return { error: 'messageTypeId is required and must be an integer' };
   }
 
-  const fromAccount = typeof body.fromAccount === 'string' ? body.fromAccount.trim() : '';
-  if (!fromAccount) return { error: 'fromAccount is required' };
-
-  const toAccount = typeof body.toAccount === 'string' ? body.toAccount.trim() : '';
-  if (!toAccount) return { error: 'toAccount is required' };
+  const fromAccount = normalizeFrom(body.fromAccount);
+  if (typeof fromAccount === 'object' && fromAccount !== null) return fromAccount;
 
   const category = normalizeCategory(body.category);
   if ('error' in category) return category;
@@ -71,7 +75,7 @@ export function normalizeNewRule(body: Record<string, unknown>): RuleNormalizeRe
 
   if (category.category === null && tags.tags === null) return { error: NOTHING_TO_SET_ERROR };
 
-  return { messageTypeId, fromAccount, toAccount, category: category.category, tags: tags.tags };
+  return { messageTypeId, fromAccount, category: category.category, tags: tags.tags };
 }
 
 // PUT is a partial update: only the keys actually present in the body are
@@ -89,12 +93,10 @@ export function normalizeRuleUpdate(body: Record<string, unknown>): RuleNormaliz
     out.messageTypeId = value;
   }
 
-  for (const key of ['fromAccount', 'toAccount'] as const) {
-    if (key in body) {
-      const value = body[key];
-      if (typeof value !== 'string' || !value.trim()) return { error: `${key} cannot be empty` };
-      out[key] = value.trim();
-    }
+  if ('fromAccount' in body) {
+    const fromAccount = normalizeFrom(body.fromAccount);
+    if (typeof fromAccount === 'object' && fromAccount !== null) return fromAccount;
+    out.fromAccount = fromAccount;
   }
 
   if ('category' in body) {

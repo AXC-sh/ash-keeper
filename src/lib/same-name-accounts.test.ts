@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import { eq } from 'drizzle-orm';
 import * as schema from '../db/schema.js';
-import { banks, messageTypes, messages, settings, accountOverrides, cardAccounts } from '../db/schema.js';
+import { addAlias } from './test-rules.js';
+import { banks, messageTypes, messages, settings, cardAccounts } from '../db/schema.js';
 import { decideDirection, indexAccountTypes, attachDecidedDirection, clearAccountTypeCache } from './dynamic-direction.js';
 import { attachResolvedTo, resolveMessageAccounts, toResolutionRow } from './resolve-accounts.js';
 import { approveMessage, editPostedMessage, validateManualAccountOverride, clearStalePickedIds, type EditableFields } from './actions.js';
@@ -133,7 +134,7 @@ describe('posting with a picked id', () => {
 
   it('an alias whose target was picked with an id posts that id', async () => {
     const f = mockFirefly();
-    db.insert(accountOverrides).values({ originalAccountName: 'Someone', overrideAccountName: 'Placeholder Person', overrideAccountId: PERSON_LIABILITY, createdAt: Date.now() }).run();
+    addAlias(db, 'Someone', 'Placeholder Person', PERSON_LIABILITY);
     const id = insertMsg(db, insertType(db, 'withdrawal'));
     await approveMessage(id, { db });
     expect(sent(f, 'POST')[0].transactions[0]).toMatchObject({ destination_name: 'Placeholder Person', destination_id: '12' });
@@ -335,7 +336,7 @@ describe('M3: ids only where Firefly accepts the kind', () => {
 
   it('an alias whose target id is an asset is stopped on a withdrawal destination', async () => {
     const f = mockFirefly();
-    db.insert(accountOverrides).values({ originalAccountName: 'Someone', overrideAccountName: 'Placeholder Twin', overrideAccountId: TWIN_ASSET, createdAt: Date.now() }).run();
+    addAlias(db, 'Someone', 'Placeholder Twin', TWIN_ASSET);
     const id = insertMsg(db, insertType(db, 'withdrawal'));
     await expect(approveMessage(id, { db })).rejects.toThrow(/To "Placeholder Twin" is an asset account/);
     expect(sent(f, 'POST')).toHaveLength(0);

@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { db } from '../../../db/index.js';
-import { messages, messageTypes, cardAccounts, accountOverrides } from '../../../db/schema.js';
+import { messages, messageTypes, cardAccounts } from '../../../db/schema.js';
+import { loadAliases } from '../../../lib/rules.js';
 import { and, desc, eq, inArray, like, or } from 'drizzle-orm';
 import { messageListColumns } from '../../../lib/message-list-columns.js';
 import { attachResolvedFrom, attachResolvedTo } from '../../../lib/resolve-accounts.js';
@@ -99,7 +100,7 @@ export const GET: APIRoute = async ({ url }) => {
     rawRows = base.orderBy(desc(messages.smsTs)).all();
   }
   const allMappings = db.select().from(cardAccounts).all();
-  const allOverrides = db.select().from(accountOverrides).all();
+  const allOverrides = loadAliases(db);
   const rows = attachAutoApproveTrail(await attachDecidedDirection(attachResolvedTo(attachResolvedFrom(rawRows, allMappings, allOverrides), allMappings, allOverrides), db), db);
 
   // Strip firefly_token equivalent — messages don't contain tokens, but

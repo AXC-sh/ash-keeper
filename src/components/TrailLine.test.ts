@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { trailSteps } from './TrailLine.js';
 
 const A = { id: 1, original: 'PERSON ORIGINAL', alias: 'SHOP ALIAS' };
-const R = { alias: 'SHOP ALIAS', original: 'PERSON ORIGINAL' };
+const R = { alias: 'SHOP ALIAS' };
 const base = { status: 'auto_approved', extractedAmount: '12.500' };
 
 describe('trailSteps', () => {
@@ -44,7 +44,7 @@ describe('trailSteps', () => {
   // Review finding 1.
   it('both sides aliased: Auto-approved names the entry\'s own alias, not the To alias', () => {
     const from = { id: 2, original: 'MAIN CARD', alias: 'Household' };
-    const s = trailSteps({ ...base, aliasedFrom: from, aliasedTo: A, autoApproveRule: { id: 1, maxAmount: null, alias: 'Household', original: 'MAIN CARD' } }, 'JOD');
+    const s = trailSteps({ ...base, aliasedFrom: from, aliasedTo: A, autoApproveRule: { id: 1, maxAmount: null, alias: 'Household' } }, 'JOD');
     expect(s[1].tip).toBe('Auto-approved by the entry for Household, no limit');
   });
   it('Auto-tagged names the matched rule route and its category/tags', () => {

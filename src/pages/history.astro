@@ -4,7 +4,8 @@ import { HistoryTable } from '../components/HistoryTable.jsx';
 import { ReviewEmptyBanner } from '../components/ReviewEmptyBanner.jsx';
 import TableSkeleton from '../components/TableSkeleton.astro';
 import { db } from '../db/index.js';
-import { messages, messageTypes, cardAccounts, settings, accountOverrides } from '../db/schema.js';
+import { messages, messageTypes, cardAccounts, settings } from '../db/schema.js';
+import { loadAliases } from '../lib/rules.js';
 import { eq, inArray, desc } from 'drizzle-orm';
 import { messageListColumns } from '../lib/message-list-columns.js';
 import { attachResolvedFrom, attachResolvedTo } from '../lib/resolve-accounts.js';
@@ -36,7 +37,7 @@ const rawHistory = db.select({
   .orderBy(desc(messages.smsTs))
   .all();
 const allMappings = db.select().from(cardAccounts).all();
-const allOverrides = db.select().from(accountOverrides).all();
+const allOverrides = loadAliases(db);
 const history = attachAutoApproveTrail(await attachDecidedDirection(attachResolvedTo(attachResolvedFrom(rawHistory, allMappings, allOverrides), allMappings, allOverrides), db), db);
 
 const pendingReviewCount = db.select({ id: messages.id }).from(messages)

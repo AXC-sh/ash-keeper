@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { applyAutoTagRulesToPosted } from '../../../lib/actions.js';
 
-// HDD-TODO #209 — apply auto-tag rules to already-posted History rows and
+// HDD-TODO #209 (#278: was /api/auto-tag-rules/apply-posted) — apply auto-tag rules to already-posted History rows and
 // re-push them to Firefly. Separate from apply.ts on purpose: that route's
 // exclusion of posted rows stays, since it writes locally only.
 // Body: { ids: number[] (non-empty, positive integers), dryRun: boolean }.

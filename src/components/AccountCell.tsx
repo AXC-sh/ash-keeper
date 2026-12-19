@@ -15,7 +15,7 @@ interface Props {
   // passes it for 'approved'/'edit_failed' rows, mirroring its Actions
   // column's own canEditPosted gate.
   onEdit?: () => void;
-  // HDD-TODO #155 — one-click shortcut to Settings' Account overrides pane,
+  // HDD-TODO #155 — one-click shortcut to Settings' alias editor (#278: the Rules wizard),
   // prefilled with this cell's own account name. Unlike onEdit, never
   // status-gated by the caller — it's just reading a display value, not
   // touching a live Firefly transaction, so both tables wire it

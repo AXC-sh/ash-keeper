@@ -18,7 +18,7 @@ const fooddash = { typeId: 7, resolvedFrom: 'Main Card', resolvedTo: 'Fooddash' 
 
 describe('matchAutoTagRules — matching', () => {
   it('returns an empty match when there are no rules', () => {
-    expect(matchAutoTagRules(fooddash, [])).toEqual({ category: null, tags: [], matchedRuleIds: [] });
+    expect(matchAutoTagRules(fooddash, [])).toEqual({ category: null, tags: [], matchedRuleIds: [], categoryRuleId: null });
   });
 
   it('matches when all three criteria line up', () => {

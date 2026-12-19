@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { asc, eq } from 'drizzle-orm';
 import { db } from '../../../db/index.js';
 import { dynamicTokens } from '../../../db/schema.js';
+import { tokenPatternConfirm } from '../../../lib/rules.js';
 
 // Dynamic-token Phase B — CRUD for the user-defined named-token registry.
 // Mirrors message-types' route-splitting convention (index.ts for
@@ -18,7 +19,7 @@ export const GET: APIRoute = () => {
 };
 
 export const POST: APIRoute = async ({ request }) => {
-  let body: { name?: string; shape?: string };
+  let body: { name?: string; shape?: string; confirm?: boolean };
   try {
     body = await request.json();
   } catch {
@@ -41,6 +42,8 @@ export const POST: APIRoute = async ({ request }) => {
   if (existing) {
     return new Response('A token with this name already exists', { status: 409 });
   }
+  const confirm = tokenPatternConfirm(db, name, body.confirm === true);
+  if (confirm) return confirm;
 
   const now = Date.now();
   const [row] = db.insert(dynamicTokens).values({

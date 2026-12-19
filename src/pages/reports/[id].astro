@@ -1,0 +1,14 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import { ReportPage } from '../../components/ReportsPane.jsx';
+import TableSkeleton from '../../components/TableSkeleton.astro';
+
+const reportId = Number(Astro.params.id);
+if (!Number.isInteger(reportId) || reportId <= 0) return new Response('Not found', { status: 404 });
+---
+
+<AppLayout title="Reports">
+  <h2 style="font-size:1.1rem;font-weight:600;color:var(--color-text);margin-bottom:20px;"><a href="/reports" style="color:inherit;text-decoration:none;">Reports</a></h2>
+  <TableSkeleton />
+  <ReportPage reportId={reportId} client:only="preact" />
+</AppLayout>

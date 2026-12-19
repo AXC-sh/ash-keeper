@@ -488,7 +488,7 @@ button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.a
   border-radius: 50%;
 }
 
-/* HDD-TODO #155 follow-up — AccountOverridesPane's "Original account name"
+/* HDD-TODO #155 follow-up — the then Account overrides pane's "Original account name"
    input (SettingsPopup.tsx) is a bare inline-styled native <input> with no
    CSS class, so it had no hover feedback and relied on the UA default
    focus outline. Same reasoning as .ak-account-select-trigger above: the
@@ -497,7 +497,7 @@ button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.a
    placeholder/typed text unreadable — so this gets its own quieter
    border-color + background step for Hover, and an explicit opaque
    colorPrimary ring for Focus per the FAHEDPI Focus rule (replacing the UA
-   default rather than stacking with it). Scoped to AccountOverridesPane's
+   default rather than stacking with it). First scoped to that pane's
    own editable input only — other INPUT_STYLE call sites elsewhere in
    SettingsPopup.tsx are unaffected. */
 .ak-override-input {
@@ -525,6 +525,9 @@ button:not(.ant-btn):not(.ak-kvp-copy-btn):not(.ak-account-cell-edit-btn):not(.a
   box-shadow: inset 0 0 0 2px var(--color-ember);
   border-color: var(--color-ember);
 }
+/* #278 — FAHEDPIS Error (e.g. Rules' Max amount): antd's colorError border
+   (antd-theme.ts), the same token antd's own status="error" inputs use. */
+.ak-override-input[aria-invalid='true'] { border-color: #8b3a2a; }
 /* HDD-TODO #241 — FAHEDPIS Focus for every plain native input in Settings
    (Modal + Drawer carry .ak-settings-root). Text-like: same inset ember ring
    as .ak-override-input (unclippable in the scroll pane). Inline styles set no
@@ -544,6 +547,19 @@ button:not(.ant-btn):not(.ak-autotag-head):focus-visible {
   outline: 2px solid var(--color-ember);
   outline-offset: 2px;
 }
+/* #273 review B1 — the top bar's icon buttons (Search, Reports, balance eye,
+   Settings): Idle and Selected live here; Hover (invert), Active and Focus
+   (opaque ember ring) come from the blanket plain-<button> rules above.
+   Squircle radius 4 = antd-theme.ts borderRadius token. The 8px margin keeps
+   the bar's old height (it was 16px vertical padding) while the hover fill
+   hugs the icon. */
+.ak-header-icon-btn {
+  background: transparent; border: none; border-radius: 4px;
+  color: var(--color-muted); cursor: pointer;
+  font-size: 1.1rem; line-height: 1; padding: 8px; margin: 8px 0;
+  display: inline-flex; align-items: center;
+}
+.ak-header-icon-btn[aria-pressed='true'], .ak-header-icon-btn[aria-current='page'] { color: var(--color-ember); }
 /* HDD-TODO #229 — toast action button ("Open Settings"). A small control, so
    Hover/Active come from the blanket plain-<button> invert rules above and
    Focus from the blanket ember outline rule; only Idle/Disabled live here.
@@ -1175,6 +1191,35 @@ textarea:disabled::placeholder,
 .ant-select-disabled .ant-select-placeholder,
 .ant-picker-disabled input::placeholder {
   color: #5a5550;
+}
+
+/* #276 — the phone Date / Time sheet's range picker shows one month: two side
+   by side are 576px wide and clipped on a phone. rc-picker hides the first
+   panel's next arrows with an inline visibility: hidden (the second panel
+   normally carries them), hence !important. */
+.ak-range-one-month .ant-picker-panels > .ant-picker-panel:not(:first-child) {
+  display: none;
+}
+.ak-range-one-month .ant-picker-panels > .ant-picker-panel:first-child :is(.ant-picker-header-next-btn, .ant-picker-header-super-next-btn) {
+  visibility: visible !important;
+}
+
+/* #277 — the phone Add message Date picker (date + hour + minute columns) is
+   401px wide by default; slimmer body padding and time columns bring it to
+   ~353px so it fits a 390px phone with its gutters. */
+.ak-datetime-phone.ant-picker-dropdown .ant-picker-date-panel {
+  width: 264px;
+}
+.ak-datetime-phone.ant-picker-dropdown .ant-picker-date-panel .ant-picker-body {
+  padding-inline: 6px;
+}
+.ak-datetime-phone.ant-picker-dropdown .ant-picker-time-panel-column {
+  width: 44px;
+}
+.ak-datetime-phone.ant-picker-dropdown .ant-picker-time-panel-column .ant-picker-time-panel-cell-inner {
+  width: 36px;
+  padding-inline: 0;
+  text-align: center;
 }
 
 /* History + Review: pin banner + heading row under the fixed navbar (desktop/tablet

@@ -31,17 +31,15 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   const { bank, sms } = body as { bank: string; sms: string };
-  // HDD-TODO #52/#62 — no real "received" timestamp exists for a hand-typed
-  // message. Pass '' as a sentinel and let ingest()'s isManual branch derive
-  // one: it prioritizes a date/time actually parsed out of the sms body
-  // (reusing the same classify() pattern-matching used for real SMS) over
-  // defaulting to "now", and formats the fallback consistently with a real
-  // webhook payload's ts (see pipeline.ts's deriveManualTs for why this
-  // matters — a naive `new Date().toISOString()` here previously corrupted
-  // the Firefly `date` field on post, see pipeline.ts ingest()).
-  const ts = typeof (body as Record<string, unknown>).ts === 'string'
-    ? (body as Record<string, unknown>).ts as string
-    : '';
+  // #277 — `ts` is the dialog's optional Date field. Absent or '' means "not
+  // filled": ingest()'s isManual branch derives one (deriveManualTs). Filled,
+  // it wins as-is, so it must already be in the smsTs convention
+  // (.claude/skills/manual-ts-offset-convention) and a real date.
+  const rawTs = (body as Record<string, unknown>).ts;
+  const ts = rawTs === undefined ? '' : rawTs;
+  if (typeof ts !== 'string' || (ts !== '' && !isValidSmsTs(ts))) {
+    return new Response('Invalid ts: expected YYYY-MM-DDTHH:MM:SS+HH:MM', { status: 400 });
+  }
 
   try {
     const result = await ingest({ bank, ts, sms }, undefined, { isManual: true });
@@ -57,3 +55,15 @@ export const POST: APIRoute = async ({ request }) => {
     return new Response('Internal server error', { status: 500 });
   }
 };
+
+// Shape check plus a round trip through Date.UTC, which rolls an impossible
+// value (Feb 30, 24:00) over to a different one.
+function isValidSmsTs(ts: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})[+-](\d{2}):(\d{2})$/.exec(ts);
+  if (!m) return false;
+  const [y, mo, d, h, mi, s, oh, om] = m.slice(1).map(Number);
+  const t = new Date(Date.UTC(y, mo - 1, d, h, mi, s));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d
+    && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === s
+    && oh <= 14 && om < 60;
+}

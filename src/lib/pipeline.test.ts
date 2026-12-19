@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -7,7 +7,7 @@ import { resolve, dirname } from 'node:path';
 import * as schema from '../db/schema.js';
 import { banks, messageTypes, ignoreRules, messages, settings } from '../db/schema.js';
 import { eq } from 'drizzle-orm';
-import { ingest, BankNotFoundError } from './pipeline.js';
+import { ingest, BankNotFoundError, deriveManualTs } from './pipeline.js';
 
 // ── test DB setup ──────────────────────────────────────────────────────────────
 
@@ -246,6 +246,17 @@ describe('ingest pipeline', () => {
     expect(rows).toHaveLength(1);
   });
 
+  it('#277 — a filled Date field wins over the date/time in the sms body; a webhook ts does not', async () => {
+    seedDatedType(testDb);
+    const typed = '2031-08-01T09:30:00+03:00';
+    const manual = await ingest({ bank: 'example-bank', ts: typed, sms: DATED_SMS }, { db: testDb }, { isManual: true });
+    const hook = await ingest({ bank: 'example-bank', ts: typed, sms: `${DATED_SMS} ` }, { db: testDb });
+    const row = (r: typeof manual) => testDb.select().from(messages)
+      .where(eq(messages.id, (r as { messageId: number }).messageId)).get()!;
+    expect(row(manual)).toMatchObject({ smsTs: typed, extractedDate: '2031-08-01', extractedTime: '09:30' });
+    expect(row(hook)).toMatchObject({ smsTs: typed, extractedDate: '23-Jul-2031', extractedTime: '15:56' });
+  });
+
   it('posts to Firefly for a manual message when the matched type has auto_approve enabled, same as a webhook message', async () => {
     const now = Date.now();
     testDb.insert(messageTypes).values({
@@ -363,5 +374,46 @@ describe('ingest pipeline', () => {
       .where(eq(messages.id, (result as { messageId: number }).messageId)).get();
 
     expect(msg?.extractedCurrency).toBe('USD');
+  });
+});
+
+// #277 — the manual ts fallback is Amman wall-clock whatever the server's own
+// zone is (the CT runs UTC). TZ is forced to UTC inside the test so it fails
+// on code that reads the process's local clock, under any runner TZ.
+describe('deriveManualTs (#277)', () => {
+  const INSTANT = Date.UTC(2031, 5, 6, 7, 15, 30); // 2031-06-06 10:15:30 in Amman
+  const DATED = { id: 1, autoApprove: false,
+    pattern: String.raw`Paid on (?<date>\d{2}/\d{2}/\d{4}) at (?<time>\d{2}:\d{2})`,
+    fieldMap: { date: 'date', time: 'time' } };
+  const DATE_ONLY = { id: 2, autoApprove: false,
+    pattern: String.raw`Paid on (?<date>\d{2}/\d{2}/\d{4})$`, fieldMap: { date: 'date' } };
+  const UNDATED = { id: 3, autoApprove: false, pattern: 'Paid JOD', fieldMap: {} };
+  let savedTz: string | undefined;
+
+  beforeEach(() => {
+    savedTz = process.env.TZ;
+    process.env.TZ = 'UTC';
+    vi.useFakeTimers();
+    vi.setSystemTime(INSTANT);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    if (savedTz === undefined) delete process.env.TZ; else process.env.TZ = savedTz;
+  });
+
+  it('no date in the SMS: now in Amman time, not the server clock labelled +03:00', () => {
+    expect(deriveManualTs('Paid JOD 5', [], [UNDATED])).toBe('2031-06-06T10:15:30+03:00');
+  });
+
+  it('no type matches: now in Amman time', () => {
+    expect(deriveManualTs('Your OTP is 1234', [], [UNDATED])).toBe('2031-06-06T10:15:30+03:00');
+  });
+
+  it('SMS date but no time: the SMS date plus the current Amman time', () => {
+    expect(deriveManualTs('Paid on 01/02/2031', [], [DATE_ONLY])).toBe('2031-02-01T10:15:00+03:00');
+  });
+
+  it('SMS date and time: used as-is', () => {
+    expect(deriveManualTs('Paid on 01/02/2031 at 08:05', [], [DATED])).toBe('2031-02-01T08:05:00+03:00');
   });
 });

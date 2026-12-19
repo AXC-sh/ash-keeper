@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { eq, ne, and } from 'drizzle-orm';
 import { db } from '../../../db/index.js';
 import { dynamicTokens } from '../../../db/schema.js';
+import { tokenUsers, tokenInUseMessage, renameTokenInSmsNames, tokenRenameClash, tokenPatternConfirm } from '../../../lib/rules.js';
 
 export const GET: APIRoute = ({ params }) => {
   const id = Number(params.id);
@@ -20,7 +21,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
   const existing = db.select().from(dynamicTokens).where(eq(dynamicTokens.id, id)).get();
   if (!existing) return new Response('Not found', { status: 404 });
 
-  let body: { name?: string; shape?: string };
+  let body: { name?: string; shape?: string; confirm?: boolean };
   try {
     body = await request.json();
   } catch {
@@ -57,9 +58,27 @@ export const PUT: APIRoute = async ({ params, request }) => {
   // patterns. Existing types keep matching and keep writing into
   // messages.tokenValues under the *old* name; only this registry's own
   // label/lookup changes. Same non-cascading precedent as DELETE below.
-  const [row] = db.update(dynamicTokens).set(updates).where(eq(dynamicTokens.id, id)).returning().all();
+  //
+  // #278 (owner): "Rewrite the SMS names" — a Rule SMS name refers
+  // to the token by name, so {old} becomes {new} there in the same transaction.
+  // #280: a clash first (confirming it would be pointless), then the confirm
+  // for SMS names already holding {new}. No await from here to the writes.
+  if (updates.name && updates.name !== existing.name) {
+    const clash = tokenRenameClash(db, existing.name, updates.name);
+    if (clash) return new Response(clash.error, { status: clash.status });
+    const confirm = tokenPatternConfirm(db, updates.name, body.confirm === true);
+    if (confirm) return confirm;
+  }
+  const result = db.transaction((tx) => {
+    if (updates.name && updates.name !== existing.name) {
+      const clash = renameTokenInSmsNames(tx, existing.name, updates.name);
+      if (clash) return clash; // checked before any write
+    }
+    return tx.update(dynamicTokens).set(updates).where(eq(dynamicTokens.id, id)).returning().all()[0];
+  });
+  if ('error' in result) return new Response(result.error, { status: result.status });
 
-  return new Response(JSON.stringify(row), { headers: { 'Content-Type': 'application/json' } });
+  return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
 };
 
 // No FK check needed before delete (unlike card-accounts.ts's DELETE,
@@ -77,8 +96,12 @@ export const DELETE: APIRoute = ({ params }) => {
   const id = Number(params.id);
   if (!Number.isInteger(id) || id <= 0) return new Response('Invalid id', { status: 400 });
 
-  const existing = db.select({ id: dynamicTokens.id }).from(dynamicTokens).where(eq(dynamicTokens.id, id)).get();
+  const existing = db.select({ id: dynamicTokens.id, name: dynamicTokens.name }).from(dynamicTokens).where(eq(dynamicTokens.id, id)).get();
   if (!existing) return new Response('Not found', { status: 404 });
+  // #278 Q9 (owner): "A token in use can't be deleted (you're told
+  // which Rule uses it)." Message types are not checked (see above).
+  const users = tokenUsers(db, existing.name);
+  if (users.length) return new Response(tokenInUseMessage(existing.name, users), { status: 409 });
 
   db.delete(dynamicTokens).where(eq(dynamicTokens.id, id)).run();
   return new Response(null, { status: 204 });

@@ -6,7 +6,8 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import * as schema from '../db/schema.js';
-import { banks, messageTypes, cardAccounts, messages, autoTagRules, settings } from '../db/schema.js';
+import { addTagLine } from './test-rules.js';
+import { banks, messageTypes, cardAccounts, messages, settings } from '../db/schema.js';
 import { applyAutoTagRulesToPosted } from './actions.js';
 import { applyAutoTagRules } from './auto-tag.js';
 
@@ -54,10 +55,10 @@ describe('applyAutoTagRulesToPosted', () => {
     db.insert(cardAccounts).values({
       bankSlug: 'example-bank', kind: 'card', identifier: '1234', accountName: 'Main Card', createdAt: now,
     }).run();
-    db.insert(autoTagRules).values({
+    addTagLine(db, {
       messageTypeId: typeId, fromAccount: 'Main Card', toAccount: 'Supermart',
-      category: 'Groceries', tags: JSON.stringify(['Reconcilable']), createdAt: now, updatedAt: now,
-    }).run();
+      category: 'Groceries', tags: JSON.stringify(['Reconcilable']),
+    });
     db.insert(settings).values({ id: 1, fireflyUrl: 'http://firefly.test', fireflyToken: 't', updatedAt: now }).run();
 
     put = vi.fn().mockResolvedValue(ok);

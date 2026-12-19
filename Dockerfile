@@ -1,4 +1,4 @@
-FROM node:22-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 # Toolchain for better-sqlite3 if no musl prebuild is available.
 RUN apk add --no-cache python3 make g++ \
@@ -9,7 +9,7 @@ COPY . .
 RUN pnpm build \
  && pnpm prune --prod
 
-FROM node:22-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

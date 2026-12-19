@@ -8,9 +8,13 @@ export function useAutoApproveAliasIds(): Set<number> {
   const [ids, setIds] = useState<Set<number>>(new Set());
   useEffect(() => {
     const load = () => {
-      fetch('/api/auto-approve-rules')
+      // #278 — approve lives on the Rule: every SMS name (match id, what
+      // AliasTrail.id holds) of a Rule with auto approve on.
+      // #280: ?myAccount=0 — no wait on Firefly for a field this doesn't use.
+      fetch('/api/rules?myAccount=0')
         .then((r) => (r.ok ? r.json() : []))
-        .then((rows: { accountOverrideId: number }[]) => setIds(new Set(rows.map((x) => x.accountOverrideId))))
+        .then((rows: { autoApprove: boolean; matches: { id: number }[] }[]) =>
+          setIds(new Set(rows.filter((x) => x.autoApprove).flatMap((x) => x.matches.map((m) => m.id)))))
         .catch(() => {});
     };
     load();

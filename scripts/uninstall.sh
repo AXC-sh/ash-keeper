@@ -31,7 +31,11 @@ if [ "$DOCKER" = 1 ]; then
   echo "  - $APP"
   if [ "$PURGE" = 1 ]; then echo "  - docker volume $VOL (ALL DATA)"; else echo "kept: docker volume $VOL (use --purge to delete)"; fi
 else
-  echo "  - OpenRC service ash-keeper (/etc/init.d/ash-keeper, boot entry)"
+  if [ -e /etc/systemd/system/ash-keeper.service ]; then
+    echo "  - systemd service ash-keeper (/etc/systemd/system/ash-keeper.service, boot entry)"
+  else
+    echo "  - OpenRC service ash-keeper (/etc/init.d/ash-keeper, boot entry)"
+  fi
   echo "  - $APP"
   echo "  - $ENVF"
   echo "  - /var/log/ash-keeper.log* and /etc/logrotate.d/ash-keeper"
@@ -56,10 +60,20 @@ else
     rc-update del ash-keeper default || :
     rm -f /etc/init.d/ash-keeper
   fi
+  if [ -e /etc/systemd/system/ash-keeper.service ]; then
+    systemctl disable --now ash-keeper || :
+    rm -f /etc/systemd/system/ash-keeper.service
+    systemctl daemon-reload
+  fi
   rm -rf "$APP"
   rm -f "$ENVF" /etc/logrotate.d/ash-keeper /var/log/ash-keeper.log /var/log/ash-keeper.log.*
-  deluser ashkeeper 2>/dev/null || :
-  delgroup ashkeeper 2>/dev/null || :
+  if command -v userdel >/dev/null 2>&1; then
+    userdel ashkeeper 2>/dev/null || :
+    groupdel ashkeeper 2>/dev/null || :
+  else
+    deluser ashkeeper 2>/dev/null || :
+    delgroup ashkeeper 2>/dev/null || :
+  fi
   if [ "$PURGE" = 1 ]; then rm -rf "$DATA"; fi
 fi
 echo "ashkeeper: removed"

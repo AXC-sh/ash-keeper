@@ -1,7 +1,10 @@
 import type { APIRoute } from 'astro';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../../../db/index.js';
-import { messageTypes, messages, banks, cardAccounts, autoTagRules, TYPE_DIRECTIONS } from '../../../db/schema.js';
+import { messageTypes, messages, banks, cardAccounts, TYPE_DIRECTIONS } from '../../../db/schema.js';
+import { deleteTagLinesOfTypes } from '../../../lib/rules.js';
+import { broadcastMessage } from '../../../lib/sse.js';
+import type { AppDb } from '../../../db/index.js';
 import { reevaluatePendingTriage } from '../../../lib/actions.js';
 import { parseStaticAmount } from '../../../lib/splits.js';
 import { parsePickedId } from '../../../lib/new-account.js';
@@ -191,10 +194,10 @@ export const DELETE: APIRoute = ({ params }) => {
   // auto-tag rules work added the rules delete (it dates to the route's original
   // implementation); the third statement made an existing exposure worse
   // rather than creating it, so all three are wrapped, not just the new one.
-  db.transaction((tx) => {
+  const changed = db.transaction((tx) => {
     // Null the FK on any messages referencing this type before deleting — preserves history
     tx.update(messages).set({ typeId: null }).where(eq(messages.typeId, id)).run();
-    // Auto-tag rules — auto_tag_rules.message_type_id is NOT NULL, so the null-the-FK
+    // Rule tag lines (#278; were auto_tag_rules) — message_type_id is NOT NULL, so the null-the-FK
     // pattern above is unavailable here and PRAGMA foreign_keys = ON would
     // reject the delete below outright. Decided per-table per
     // fk-cascade-delete-check rather than copied: an auto-tag rule is pure
@@ -204,9 +207,12 @@ export const DELETE: APIRoute = ({ params }) => {
     // would only force the user to hand-delete config that can no longer do
     // anything. Already-seeded category/tags on messages are unaffected:
     // provenance is a timestamp, not a FK to this row.
-    tx.delete(autoTagRules).where(eq(autoTagRules.messageTypeId, id)).run();
+    // A Rule left empty goes too (#278 Q7).
+    const emptied = deleteTagLinesOfTypes(tx as unknown as AppDb, [id]);
     tx.delete(messageTypes).where(eq(messageTypes.id, id)).run();
+    return emptied;
   });
+  for (const m of changed) broadcastMessage({ type: 'message:update', id: m.id, status: m.status });
 
   return new Response(null, { status: 204 });
 };

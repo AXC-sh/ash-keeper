@@ -57,6 +57,13 @@ function kindOf(name: string | null, index: AccountTypeIndex, id?: number | null
   return kinds.size === 1 && kinds.has('external') ? 'external' : 'unknown';
 }
 
+// #278 — "My accounts" in the Rules pane: a Rule whose name (or picked id) is
+// one of YOUR Firefly accounts (asset or liability). Computed, never stored.
+export function isYourAccount(name: string | null, index: AccountTypeIndex, id?: number | null): boolean {
+  const k = kindOf(name, index, id);
+  return k === 'asset' || k === 'liability';
+}
+
 // #262 — a name with no picked id that Firefly has as exactly one of YOUR
 // accounts (asset or liability) AND as an expense/revenue: the id of yours
 // (the account kindOf decided on), so the post can't land on the other one.

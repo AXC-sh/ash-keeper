@@ -6,7 +6,8 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import * as schema from '../db/schema.js';
-import { banks, messageTypes, cardAccounts, accountOverrides, messages, autoTagRules } from '../db/schema.js';
+import { banks, messageTypes, cardAccounts, messages, rules } from '../db/schema.js';
+import { addAlias, addTagLine } from './test-rules.js';
 import { applyAutoTagRules, buildAutoTagContext } from './auto-tag.js';
 
 // Auto-tag rules — DB-backed seeding behaviour. Uses an in-memory makeTestDb
@@ -66,14 +67,12 @@ describe('applyAutoTagRules', () => {
     return row.id;
   }
 
-  function insertRule(overrides: Partial<typeof autoTagRules.$inferInsert> = {}): number {
-    const [row] = db.insert(autoTagRules).values({
+  function insertRule(overrides: Partial<Parameters<typeof addTagLine>[1]> = {}): number {
+    return addTagLine(db, {
       messageTypeId: typeId, fromAccount: 'Main Card', toAccount: 'Fooddash',
       category: '🍽️ Takeout', tags: JSON.stringify(['🪙 Reconcilable']),
-      createdAt: now, updatedAt: now,
       ...overrides,
-    }).returning({ id: autoTagRules.id }).all();
-    return row.id;
+    });
   }
 
   const read = (id: number) => db.select().from(messages).where(eq(messages.id, id)).get()!;
@@ -102,16 +101,14 @@ describe('applyAutoTagRules', () => {
     expect(read(id).category).toBe('🍽️ Takeout');
 
     const other = insertMsg();
-    db.delete(autoTagRules).run();
+    db.delete(rules).run();
     insertRule({ fromAccount: '1234' }); // the raw identifier — must NOT match
     applyAutoTagRules(other, { db });
     expect(read(other).category).toBeNull();
   });
 
-  it('matches through an account_overrides redirect', () => {
-    db.insert(accountOverrides).values({
-      originalAccountName: 'Fooddash', overrideAccountName: 'Fooddash Market', createdAt: now,
-    }).run();
+  it('matches through an alias (Rule SMS name) redirect', () => {
+    addAlias(db, 'Fooddash', 'Fooddash Market');
     insertRule({ toAccount: 'Fooddash Market' });
     const id = insertMsg();
     applyAutoTagRules(id, { db });
@@ -128,7 +125,7 @@ describe('applyAutoTagRules', () => {
     applyAutoTagRules(redirected, { db });
     expect(read(redirected).category).toBe('🍽️ Takeout'); // pre-redirect name still fires
 
-    db.delete(autoTagRules).run();
+    db.delete(rules).run();
     insertRule({ toAccount: 'Grill House' });
     const other = insertMsg({ manualToAccount: 'Grill House' });
     applyAutoTagRules(other, { db });
@@ -170,11 +167,10 @@ describe('applyAutoTagRules — never-clobber', () => {
       sampleSms: 's', createdAt: now, updatedAt: now,
     }).returning({ id: messageTypes.id }).all();
     typeId = type.id;
-    db.insert(autoTagRules).values({
+    addTagLine(db, {
       messageTypeId: typeId, fromAccount: 'Main Card', toAccount: 'Fooddash',
       category: '🍽️ Takeout', tags: JSON.stringify(['🪙 Reconcilable']),
-      createdAt: now, updatedAt: now,
-    }).run();
+    });
   });
 
   function insertMsg(overrides: Partial<typeof messages.$inferInsert> = {}): number {
@@ -264,10 +260,10 @@ describe('applyAutoTagRules — guards', () => {
       sampleSms: 's', createdAt: now, updatedAt: now,
     }).returning({ id: messageTypes.id }).all();
     typeId = type.id;
-    db.insert(autoTagRules).values({
+    addTagLine(db, {
       messageTypeId: typeId, fromAccount: 'Main Card', toAccount: 'Fooddash',
-      category: '🍽️ Takeout', tags: null, createdAt: now, updatedAt: now,
-    }).run();
+      category: '🍽️ Takeout', tags: null,
+    });
   });
 
   function insertMsg(overrides: Partial<typeof messages.$inferInsert> = {}): number {

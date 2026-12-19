@@ -1,6 +1,7 @@
 import { eq, and, inArray, sql } from 'drizzle-orm';
 import { db as defaultDb, type AppDb } from '../db/index.js';
-import { messages, messageTypes, cardAccounts, accountOverrides, settings, ignoreRules, banks, autoTagRules, MANUAL_BANK_SLUG } from '../db/schema.js';
+import { messages, messageTypes, cardAccounts, settings, ignoreRules, banks, MANUAL_BANK_SLUG } from '../db/schema.js';
+import { loadAliases, deleteTagLinesOfTypes } from './rules.js';
 import { classify, diagnosePattern, projectFields, type ExtractedFields, type PatternDiagnosis } from './classify.js';
 import {
   buildTransactionPayload,
@@ -12,6 +13,8 @@ import {
   FireflyPostError,
   FireflyConnectionError,
   normalizeExtractedCurrency,
+  fireflyDate,
+  type FireflyTransactionPayload,
 } from './firefly.js';
 import { decideDirection, fetchAccountTypeIndex, fitAccountIds, AccountKindError, type AccountTypeIndex } from './dynamic-direction.js';
 import { broadcastMessage } from './sse.js';
@@ -225,10 +228,10 @@ async function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): Promis
   // mappings may point through) since resolveMappingChain only needs id
   // lookups, not a second bank-scoped query per hop.
   const cardMappings = db.select().from(cardAccounts).where(eq(cardAccounts.bankSlug, msg.bankSlug)).all();
-  // HDD-TODO #154 — global, unscoped (not bank-filtered like cardMappings
-  // above) final redirect tier, applied inside resolveMessageAccounts after
-  // every other tier.
-  const overrides = db.select().from(accountOverrides).all();
+  // HDD-TODO #154, #278 — global, unscoped (not bank-filtered like
+  // cardMappings above) final redirect tier (Rule SMS names), applied inside
+  // resolveMessageAccounts after every other tier.
+  const overrides = loadAliases(db);
   // Auto-tag rules — this argument used to be an inline object literal here; it is
   // now toResolutionRow(), shared with auto-tag.ts's rule matcher so the
   // names a rule matches on can never drift from the names that actually
@@ -316,6 +319,12 @@ async function buildFireflyPayloadForMessage(msg: MessageRow, db: AppDb): Promis
   }
 
   return { cfg: { fireflyUrl: cfg.fireflyUrl, fireflyToken: cfg.fireflyToken }, payload, parts };
+}
+
+// #273 — the payload a waiting row would post now, for Reports' Ashkeeper
+// source. Same path as a real post; any Firefly call in it is a GET.
+export async function waitingRowPayload(msg: MessageRow, db: AppDb): Promise<FireflyTransactionPayload> {
+  return (await buildFireflyPayloadForMessage(msg, db)).payload;
 }
 
 // HDD-TODO #200 — a SplitError (stored split no longer fits the total, a
@@ -578,10 +587,13 @@ async function autoPostLocked(id: number, db: AppDb): Promise<void> {
 export async function approveWaitingForRule(
   ruleId: number,
   deps: { db: AppDb } = { db: defaultDb },
+  // #278: the rows the owner confirmed; rows outside it are left alone.
+  only?: number[],
 ): Promise<{ approved: number[]; failed: number[]; backToReview: number[] }> {
   const { db } = deps;
   const out = { approved: [] as number[], failed: [] as number[], backToReview: [] as number[] };
   for (const id of findWaitingForRule(ruleId, db)) {
+    if (only && !only.includes(id)) continue;
     // #258: a human Approve is posting it; don't mark it as the rule's.
     if (posting.has(id)) continue;
     if (!applyAutoApproveRule(id, { db })) continue;
@@ -785,6 +797,18 @@ export function validateDirectionOverride(
   return null;
 }
 
+// #277 — a date or time edit moves the row to the date Firefly gets
+// (fireflyDate), so History and Firefly match. dedupKey keeps the ingest ts:
+// it names the SMS as received, so a resend still counts as a duplicate.
+function movedSmsTs(
+  msg: { smsTs: string; extractedDate: string | null; extractedTime: string | null },
+  fields: EditableFields,
+): { smsTs?: string } {
+  const changed = ('extractedDate' in fields && fields.extractedDate !== msg.extractedDate)
+    || ('extractedTime' in fields && fields.extractedTime !== msg.extractedTime);
+  return changed ? { smsTs: fireflyDate({ ...msg, ...fields }) } : {};
+}
+
 // New finding #7 — corrects a bad extraction before Approve, rather than
 // discarding the message and waiting for the next matching SMS. Scoped to
 // extracted fields only (not source/destination/description, which are
@@ -816,6 +840,7 @@ export function editMessage(
 
   const patch = {
     ...fields,
+    ...movedSmsTs(msg, fields),
     // A stale computed_base_amount from before the edit would silently
     // drive the Firefly post with the wrong figure (§7.7) — clear it so
     // it re-resolves (or asks for a fresh manual override). Skipped when
@@ -846,9 +871,10 @@ export interface EditPostedResult {
 
 // HDD-TODO #97 — corrects an already-posted ('approved' or 'edit_failed')
 // transaction. HDD-TODO #209 (owner Decision 9) adds 'auto_approved' rows
-// that carry a fireflyTransactionId; a successful re-push turns them into
-// 'approved' like any other, erasing the "nobody reviewed this" marker —
-// accepted by the owner. A pre-post auto_approved row is still refused.
+// that carry a fireflyTransactionId; a re-push turns them into 'approved'
+// (or 'edit_failed') like any other, and #275 sets editedAutoApproveKind so
+// History still shows them as auto-approved. A pre-post auto_approved row is
+// still refused.
 // Flow: the fields are saved locally first, unconditionally, then
 // re-pushed to the existing Firefly transaction via PUT. If the push fails
 // for any reason (Firefly unreachable, not configured, or the row now needs
@@ -884,6 +910,9 @@ export async function editPostedMessage(
 
   const patch = {
     ...fields,
+    ...movedSmsTs(msg, fields),
+    // #275 — remember what auto-approved the row once it turns approved/edit_failed.
+    ...(postedAutoApproved ? { editedAutoApproveKind: msg.autoApproveRuleId === null ? 'type' as const : 'entry' as const } : {}),
     // Same §7.7 staleness guard as editMessage — a stale
     // computed_base_amount from before the edit would silently drive the
     // re-push with the wrong figure.
@@ -1156,6 +1185,7 @@ export async function sendPostedMessageToReview(
     .set({
       status: 'pending_review',
       autoApproveRuleId: null,
+      editedAutoApproveKind: 'none', // #275
       fireflyTransactionId: null,
       fireflyPostError: null,
       fireflyRequestPayload: null,
@@ -1412,10 +1442,10 @@ export function deleteBank(
   const messageCount = db.select({ id: messages.id }).from(messages).where(eq(messages.bankSlug, slug)).all().length;
   if (messageCount > 0) throw new BankHasMessagesError(slug, messageCount);
 
-  db.transaction((tx) => {
+  const changed = db.transaction((tx) => {
     tx.delete(cardAccounts).where(eq(cardAccounts.bankSlug, slug)).run();
     tx.delete(ignoreRules).where(eq(ignoreRules.bankSlug, slug)).run();
-    // Auto-tag rules — auto_tag_rules rows for this bank's types must go BEFORE the
+    // Rule tag lines (#278; were auto_tag_rules) for this bank's types must go BEFORE the
     // messageTypes delete below, not after: message_type_id is NOT NULL and
     // src/db/index.ts sets PRAGMA foreign_keys = ON, so without this the
     // messageTypes delete throws "FOREIGN KEY constraint failed" and takes
@@ -1430,13 +1460,13 @@ export function deleteBank(
       .where(eq(messageTypes.bankSlug, slug))
       .all()
       .map((t) => t.id);
-    // Guarded: inArray with an empty list is not a safe no-op in drizzle.
-    if (typeIds.length > 0) {
-      tx.delete(autoTagRules).where(inArray(autoTagRules.messageTypeId, typeIds)).run();
-    }
+    // Rules left empty go too (#278 Q7).
+    const emptied = deleteTagLinesOfTypes(tx as unknown as AppDb, typeIds);
     tx.delete(messageTypes).where(eq(messageTypes.bankSlug, slug)).run();
     tx.delete(banks).where(eq(banks.slug, slug)).run();
+    return emptied;
   });
+  for (const m of changed) broadcastMessage({ type: 'message:update', id: m.id, status: m.status });
 }
 
 // Item HDD-TODO #18 — only displayName is renamable; slug is the primary

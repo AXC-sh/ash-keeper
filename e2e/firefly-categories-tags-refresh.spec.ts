@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { HISTORY_ROWS, reviewRowsFor } from './review-rows';
+import { freshFetch, HISTORY_ROWS, reviewRowsFor } from './review-rows';
 
 // #268 — a category/tag typed and saved in one Edit popup is offered in the next popup without a
 // reload. Read-only: Firefly's category/tag lists, the account list and the edit routes are stubbed
@@ -22,7 +22,7 @@ for (const [path, name, menuLabel, editRoute, saveLabel] of [
     await page.route('**/api/messages?status=*', (r) => r.fulfill({ json: reviewRowsFor(r.request().url(), HISTORY_ROWS) }));
     if (path === '/history') {
       await page.route(`**${path}`, async (route) => {
-        const res = await route.fetch();
+        const res = await freshFetch(route);
         await route.fulfill({ response: res, body: (await res.text()).replace(/&quot;status&quot;:\[0,&quot;\w+&quot;\]/g, '&quot;status&quot;:[0,&quot;approved&quot;]') });
       });
     }

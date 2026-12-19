@@ -9,6 +9,12 @@ import { autoPostMessage } from './actions.js';
 import { applyAutoApproveRule } from './auto-approve.js';
 import { normalizeExtractedDate } from './firefly.js';
 import { isLiveDuplicate } from './dedup.js';
+import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc';
+import timezone from 'dayjs/plugin/timezone';
+
+dayjs.extend(utc);
+dayjs.extend(timezone);
 
 export interface WebhookPayload {
   bank: string;
@@ -62,7 +68,7 @@ export async function ingest(
   const types = db.select().from(messageTypes).where(eq(messageTypes.bankSlug, payload.bank)).all();
 
   // HDD-TODO #52/#62 — the manual-message route sends '' when the user
-  // didn't (can't, today) supply a real timestamp. Previously this defaulted
+  // left the dialog's Date field empty (#277). Previously this defaulted
   // all the way to `new Date().toISOString()` at the route layer, which (a)
   // always used "now" even when the pasted SMS body itself stated the real
   // transaction date/time, and (b) produced a `.mmmZ`-suffixed string that
@@ -112,6 +118,9 @@ export async function ingest(
 
   if (classification.outcome === 'pending_review' || classification.outcome === 'auto_approved') {
     const { typeId, extracted, tokenValues } = classification;
+    // #277 — the Add message dialog's filled Date field wins over the SMS's
+    // own date/time, so History (smsTs) and Firefly (extracted) agree.
+    const typedTs = opts.isManual && payload.ts ? payload.ts : null;
     const [row] = db.insert(messages).values({
       bankSlug: payload.bank,
       smsTs: ts,
@@ -126,8 +135,8 @@ export async function ingest(
       extractedCurrency: extracted.currency,
       extractedFromAccount: extracted.from_account,
       extractedCard: extracted.card,
-      extractedDate: extracted.date,
-      extractedTime: extracted.time,
+      extractedDate: typedTs ? typedTs.slice(0, 10) : extracted.date,
+      extractedTime: typedTs ? typedTs.slice(11, 16) : extracted.time,
       extractedAvailableBalance: extracted.available_balance,
       extractedToAccount: extracted.to_account,
       // Dynamic-token Phase B — null (not '{}') when no token spans matched, same
@@ -182,26 +191,23 @@ export async function ingest(
 }
 
 // HDD-TODO #52/#62 — used only for manual entries with no caller-supplied
-// ts. Runs a *raw* classify() pass (no receivedTs arg) purely to see whether
-// the pattern itself tagged a date/time in the pasted sms — receivedTs isn't
-// passed here specifically so it can't paper over "nothing was extracted"
-// with a fallback, which would defeat the point of checking. If a date was
-// tagged, it becomes the message's real smsTs (falling back to the current
-// clock time-of-day when no time was tagged, same "borrow the clock, keep
-// the date" precedent as buildTransactionPayload's case 2 in firefly.ts).
-// Otherwise falls back to "now" — but formatted in the same
-// YYYY-MM-DDTHH:MM:SS+HH:MM convention as a real webhook/Tasker payload
-// (tasker-export.ts's own generated JS hardcodes the same "+03:00"), not
-// `Date.prototype.toISOString()`'s UTC "Z" + milliseconds form, which is
-// what corrupted a real message (see comment above in ingest()).
+// ts (#277: the dialog's optional Date field was left empty). Runs a *raw*
+// classify() pass (no receivedTs arg) purely to see whether the pattern
+// itself tagged a date/time in the pasted sms — receivedTs isn't passed so
+// it can't paper over "nothing was extracted" with a fallback. A tagged date
+// becomes the message's smsTs (with the current Amman time when no time was
+// tagged); otherwise "now" in Amman. #277 — "now" is Amman wall-clock via
+// dayjs's Intl-backed tz (same as bulk-import.ts), never the server's own
+// zone: the CT runs UTC, and labelling its clock "+03:00" made it 3 h early.
+// Output keeps the YYYY-MM-DDTHH:MM:SS+03:00 convention
+// (.claude/skills/manual-ts-offset-convention).
 export function deriveManualTs(
   sms: string,
   rules: IgnoreRuleRow[],
   types: MessageTypeRow[],
 ): string {
   const raw = classify(sms, rules, types);
-  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-  const now = new Date();
+  const now = dayjs().tz('Asia/Amman');
 
   let datePart: string | null = null;
   let timePart: string | null = null;
@@ -212,13 +218,8 @@ export function deriveManualTs(
     }
   }
 
-  if (datePart) {
-    const hhmm = timePart ?? `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-    return `${datePart}T${hhmm}:00+03:00`;
-  }
-
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-    + `T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}+03:00`;
+  if (datePart) return `${datePart}T${timePart ?? now.format('HH:mm')}:00${now.format('Z')}`;
+  return now.format('YYYY-MM-DDTHH:mm:ssZ');
 }
 
 function computeDedupKey(bankSlug: string, ts: string, body: string): string {

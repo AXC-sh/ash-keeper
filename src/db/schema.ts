@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { sqliteTable, text, integer, real, unique, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 export const banks = sqliteTable('banks', {
@@ -121,92 +122,6 @@ export const cardAccounts = sqliteTable('card_accounts', {
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
 });
 
-// HDD-TODO #154 — global, unscoped (no bankSlug/kind) post-hoc redirect on
-// an already-resolved Firefly account name, distinct from cardAccounts above
-// (which matches raw SMS text pre-resolution, per-bank). Applied as a final
-// safety-net step inside resolveMessageAccounts (resolve-accounts.ts), after
-// every existing tier — see that function's own precedence comment. No
-// chaining (no targetMappingId-style column) — single-hop only, explicitly
-// out of scope for v1. originalAccountName is free text (no FK), same
-// unvalidated-free-text convention as cardAccounts.identifier — the whole
-// point is to redirect a name that may not exist as a real Firefly account
-// yet (see a real message's "SAMPLE RECIPIENT TWO", which hadn't posted).
-export const accountOverrides = sqliteTable('account_overrides', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  originalAccountName: text('original_account_name').notNull(),
-  overrideAccountName: text('override_account_name').notNull(),
-  // #262 — Firefly account id of the alias target when it was picked from the
-  // live list (null for a typed name or a pre-#262 row): posts by id, so a
-  // same-named account of another kind can't be hit.
-  overrideAccountId: integer('override_account_id'),
-  createdAt: integer('created_at', { mode: 'number' }).notNull(),
-});
-
-// HDD-TODO #256 — "always approve this payee". Anchored on an alias
-// (account_overrides row): a pending_review message whose resolved From or To
-// was redirected by that alias is auto-approved at ingest/triage when the
-// rule is enabled, the currency is the base currency and the amount is within
-// max_amount. One rule per alias (unique). max_amount is a plain decimal
-// string in the base currency, null = no cap. Deleting the alias is blocked
-// (409) while a rule uses it — see api/account-overrides.ts.
-export const autoApproveRules = sqliteTable('auto_approve_rules', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  accountOverrideId: integer('account_override_id').notNull().references(() => accountOverrides.id),
-  maxAmount: text('max_amount'),
-  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
-  createdAt: integer('created_at', { mode: 'number' }).notNull(),
-  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
-}, (t) => [
-  uniqueIndex('auto_approve_rules_override_unq').on(t.accountOverrideId),
-]);
-
-// Auto-tag rules — the auto-tag rule registry, placed next to accountOverrides
-// above because the two are the same kind of thing: a small, global,
-// user-managed table consulted by the classification pipeline. A rule
-// reads "when the message type is X and the resolved From account is Y and
-// the resolved To account is Z, set category C and/or tags T".
-//
-// Decisions, argued:
-//   - All three criteria are NOT NULL (owner Decision 3 — no "Any"
-//     wildcard in v1). That is what makes the real DB UNIQUE index below
-//     possible: SQLite treats NULLs as distinct in a unique index, so a
-//     nullable criterion would let (type, NULL, NULL) be inserted any
-//     number of times without the constraint firing. account_overrides
-//     could not have one for exactly that reason; this table can. The API
-//     route enforces the same triple app-side as well, so the user gets a
-//     clean 409 instead of a raw SQLite constraint error.
-//   - messageTypeId is a real FK, not a type name — names are not unique
-//     across banks. Because it's NOT NULL, the "null the FK then delete
-//     the parent" pattern used for messages.typeId is unavailable; both
-//     message-type deletion paths cascade-delete these rows instead (see
-//     message-types/[id].ts DELETE and actions.ts deleteBank).
-//   - fromAccount/toAccount hold *resolved* Firefly account names (what
-//     Review/History display in the From/To columns), not raw extracted
-//     lookup keys — free text, no FK, same unvalidated-free-text
-//     convention as accountOverrides.originalAccountName, since a
-//     resolved name can be an account_overrides target or a bare merchant
-//     literal that doesn't exist in Firefly yet.
-//   - tags is JSON-in-TEXT, mirroring messages.tags/messages.tokenValues,
-//     not a join table: the table is read whole on a hot path, and a join
-//     table would enforce integrity against nothing (Ashkeeper has no tags
-//     table — Firefly auto-creates tag names).
-//   - category and tags are both nullable, with "at least one set"
-//     enforced app-side in the route (no DB CHECK — same convention as
-//     messageTypes' own mutually-exclusive account/mappingId pairing).
-export const autoTagRules = sqliteTable('auto_tag_rules', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  messageTypeId: integer('message_type_id').notNull().references(() => messageTypes.id),
-  fromAccount: text('from_account').notNull(),
-  toAccount: text('to_account').notNull(),
-  category: text('category'),
-  // JSON string array, same convention as messages.tags.
-  tags: text('tags'),
-  createdAt: integer('created_at', { mode: 'number' }).notNull(),
-  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
-}, (t) => [
-  uniqueIndex('auto_tag_rules_criteria_unq').on(t.messageTypeId, t.fromAccount, t.toAccount),
-]);
-
 // Phase B of the dynamic-token feature (dynamic tokens). Phase A (regex-builder's
 // 'ignore' span) already let a type builder tag a wildcard segment that
 // captures but discards its value. This table is the user-defined registry
@@ -226,6 +141,60 @@ export const dynamicTokens = sqliteTable('dynamic_tokens', {
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
 });
+
+// #278 — Rules: one row per payee/target account ("card per alias"). Merges
+// what were account_overrides (alias target), auto_approve_rules (approve) and
+// auto_tag_rules' To criterion (tag lines). Kind (alias / tag / approve) is
+// computed from the children and the approve flag, never stored. Migration
+// 0038 builds it from the three old tables.
+//   - accountName is the resolved name a side becomes (alias target) and the
+//     To a tag line matches; unique, trimmed on write (exact, case-sensitive,
+//     same as findAccountOverride).
+//   - accountId: #262's picked Firefly id of the target, null for a typed name.
+//   - autoApprove / autoApproveMaxAmount: #256's approve, now on the Rule
+//     (owner "On the alias"). Max is a plain decimal in the base
+//     currency, null = no cap.
+export const rules = sqliteTable('rules', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  accountName: text('account_name').notNull().unique(),
+  accountId: integer('account_id'),
+  autoApprove: integer('auto_approve', { mode: 'boolean' }).notNull().default(false),
+  autoApproveMaxAmount: text('auto_approve_max_amount'),
+  createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+});
+
+// #278 — an SMS name that becomes its Rule's accountName (was one
+// account_overrides row). smsName is exact text or a pattern with {token}
+// placeholders naming dynamic_tokens rows (by name, like a type's
+// `token:<name>` marker). Unique: one SMS name, one Rule. Side-agnostic, as
+// account_overrides was. Config owned by its Rule: deleted with it.
+export const ruleMatches = sqliteTable('rule_matches', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  ruleId: integer('rule_id').notNull().references(() => rules.id, { onDelete: 'cascade' }),
+  smsName: text('sms_name').notNull().unique(),
+  createdAt: integer('created_at', { mode: 'number' }).notNull(),
+});
+
+// #278 — one auto-tag line of a Rule (was one auto_tag_rules row, its
+// to_account now the Rule's accountName). messageTypeId stays required
+// (owner "Keep it required"); fromAccount is optional (null = any
+// From). Unique on (rule, type, From) with null From folded to '' so two
+// "any From" lines can't coexist (SQLite treats NULLs as distinct). message
+// types delete their tag lines app-side (no DB cascade), as for auto_tag_rules.
+export const ruleTagLines = sqliteTable('rule_tag_lines', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  ruleId: integer('rule_id').notNull().references(() => rules.id, { onDelete: 'cascade' }),
+  messageTypeId: integer('message_type_id').notNull().references(() => messageTypes.id),
+  fromAccount: text('from_account'),
+  category: text('category'),
+  // JSON string array, same convention as messages.tags.
+  tags: text('tags'),
+  createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+}, (t) => [
+  uniqueIndex('rule_tag_lines_unq').on(t.ruleId, t.messageTypeId, sql`coalesce(${t.fromAccount}, '')`),
+]);
 
 // User-editable Arabic (or any non-ISO) currency-name → ISO 4217 code
 // registry — same "user-editable instead of hardcoded, requiring a
@@ -417,7 +386,7 @@ export const messages = sqliteTable('messages', {
   // rule that produced it. No FK for the same reason.
   categoryAutoTaggedAt: integer('category_auto_tagged_at', { mode: 'number' }),
   tagsAutoTaggedAt: integer('tags_auto_tagged_at', { mode: 'number' }),
-  // HDD-TODO #256 — the auto_approve_rules row that auto-approved this message.
+  // HDD-TODO #256, #278 — the Rule (rules row) whose auto approve approved this message.
   // Set only by applyAutoApproveRule (pending_review → auto_approved); never
   // for template auto-approve or human approval. Kept through the rule's own
   // post (auto_approved) or failed post (post_failed), through a History edit
@@ -427,7 +396,13 @@ export const messages = sqliteTable('messages', {
   // any return to pending_review (Send back, rematch, rejected-row edit,
   // undecidable direction), and deleting the rule (its unposted post_failed
   // rows also go to pending_review then).
-  autoApproveRuleId: integer('auto_approve_rule_id').references(() => autoApproveRules.id),
+  autoApproveRuleId: integer('auto_approve_rule_id').references(() => rules.id),
+  // #275 — a History edit (editPostedMessage) of a posted auto_approved row
+  // turns it into approved / edit_failed; this keeps what auto-approved it
+  // (its message type or an Auto approve entry), so History still shows
+  // Auto ✏️, also after the entry is deleted (that nulls autoApproveRuleId).
+  // Sticky through later edits; cleared by Send back to review.
+  editedAutoApproveKind: text('edited_auto_approve_kind', { enum: ['none', 'type', 'entry'] }).notNull().default('none'),
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
 });
 
@@ -449,6 +424,31 @@ export const manualTxTemplates = sqliteTable('manual_tx_templates', {
   tags: text('tags'),
   note: text('note'),
   currency: text('currency'),
+  createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+});
+
+// #273 — user-defined reports, computed on every view from Firefly or from
+// Ashkeeper's own rows (src/lib/reports.ts). Filters are JSON ReportFilter
+// objects: { type, tag, category, from, to }, each a Firefly name or null (= any).
+// settlement: owed = sum(owedFilter) - sum(paysFilter), a running balance.
+// totals: sum/count of `filter` over a date range (defaultRange preset).
+export const REPORT_KINDS = ['settlement', 'totals'] as const;
+export const REPORT_SOURCES = ['firefly', 'ashkeeper'] as const;
+export const REPORT_RANGES = ['this_month', 'last_month', 'this_year', 'last_year'] as const;
+export const REPORT_GROUPS = ['none', 'category', 'month'] as const;
+export const reports = sqliteTable('reports', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  kind: text('kind', { enum: REPORT_KINDS }).notNull(),
+  source: text('source', { enum: REPORT_SOURCES }).notNull().default('firefly'),
+  owedFilter: text('owed_filter'),
+  paysFilter: text('pays_filter'),
+  filter: text('filter'),
+  defaultRange: text('default_range', { enum: REPORT_RANGES }).notNull().default('this_month'),
+  groupBy: text('group_by', { enum: REPORT_GROUPS }).notNull().default('none'),
+  // Ashkeeper source: also count rows still waiting (pending review / post failed).
+  includeWaiting: integer('include_waiting', { mode: 'boolean' }).notNull().default(false),
   createdAt: integer('created_at', { mode: 'number' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
 });
