@@ -14,7 +14,7 @@ Scripts: `scripts/install.sh`, `scripts/update.sh`, `scripts/uninstall.sh`. POSI
 
 ## Commands
 
-Base URL: `https://raw.githubusercontent.com/ahmadhadidi/ash-keeper/main/scripts`
+Base URL: `https://raw.githubusercontent.com/AXC-sh/ash-keeper/main/scripts`
 
 | Action | Bare metal (on the Alpine, Debian or Ubuntu host, as root) | Docker (on the Docker host, as root) |
 |---|---|---|
@@ -33,17 +33,17 @@ Install asks one question: the hostnames/IPs the UI will be opened by (`ALLOWED_
 | Code | `/opt/ash-keeper`: the unpacked release archive (`dist/`, production `node_modules/`, `src/db/migrations/`, `package.json`), plus `.release-tag` | `/opt/ash-keeper`: `compose.yaml` of the release, `.env`, `.release-tag` |
 | Data | `/var/lib/ash-keeper/ashkeeper.sqlite` (+ `-wal`/`-shm`) | named volume `ash-keeper-data` at `/app/data` |
 | Settings | `/etc/ash-keeper.env` (root:ashkeeper, 640): `NODE_ENV`, `HOST=0.0.0.0`, `PORT=4321`, `ALLOWED_HOSTS`, `DATABASE_PATH`; values are quoted | `/opt/ash-keeper/.env` holds `ALLOWED_HOSTS`; `HOST`/`PORT`/`DATABASE_PATH` are set in the Dockerfile |
-| Service | Alpine: OpenRC `ash-keeper` (supervise-daemon), `rc-update add ... default`. Debian/Ubuntu: systemd `/etc/systemd/system/ash-keeper.service`, `Restart=always`, enabled. Both run as system user `ashkeeper` | compose service `ashkeeper` from image `ghcr.io/ahmadhadidi/ash-keeper:<ASHKEEPER_VERSION>`, `restart: unless-stopped` |
+| Service | Alpine: OpenRC `ash-keeper` (supervise-daemon), `rc-update add ... default`. Debian/Ubuntu: systemd `/etc/systemd/system/ash-keeper.service`, `Restart=always`, enabled. Both run as system user `ashkeeper` | compose service `ashkeeper` from image `ghcr.io/axc-sh/ash-keeper:<ASHKEEPER_VERSION>`, `restart: unless-stopped` |
 | Port | 4321 | 4321 |
 
 The bare-metal service runs `node --env-file=/etc/ash-keeper.env dist/server/entry.mjs` from `/opt/ash-keeper` (migrations resolve from the working directory). The Settings page's Restart button exits the process; the supervisor restarts it (`ASHKEEPER_SUPERVISED=1` in the env file / Dockerfile tells it not to self-respawn; update.sh adds the line to an older env file). Log: `/var/log/ash-keeper.log` (owned by `ashkeeper`; systemd appends to it with `StandardOutput=append:`), rotated weekly, 4 kept, compressed, copytruncate, via `/etc/logrotate.d/ash-keeper`. On Alpine that runs from `/etc/periodic/daily/logrotate`, so install enables and starts `crond` (`rc-update add crond default`); on Debian/Ubuntu from the `logrotate` package's own timer. Docker uses container logs.
 
 ## Versions
 
-Each tag `vX.Y.Z` pushed to GitHub runs the release workflow (see the README's Releases section); only a run where every check and build passed creates a GitHub release. Install and update ask GitHub's API for the newest release (`/repos/ahmadhadidi/ash-keeper/releases/latest`, its `tag_name`), so a tag whose workflow failed is never installed. No release = the script stops with a message.
+Each tag `vX.Y.Z` pushed to GitHub runs the release workflow (see the README's Releases section); only a run where every check and build passed creates a GitHub release. Install and update ask GitHub's API for the newest release (`/repos/AXC-sh/ash-keeper/releases/latest`, its `tag_name`), so a tag whose workflow failed is never installed. No release = the script stops with a message.
 
 - Bare metal: downloads `ashkeeper-X.Y.Z-linux-<x64|arm64>-musl.tar.gz` (Alpine) or `-glibc.tar.gz` (Debian/Ubuntu), by `uname -m`, and its `.sha256` from the release into `/opt/ash-keeper.new`, checks it with `sha256sum -c`, unpacks it, sets the files to root, and loads its SQLite module with the host's `node` before touching the running install. Install then moves it to `/opt/ash-keeper`. Update stops the service, moves the old app to `/opt/ash-keeper.old`, moves the new one in, starts the service (migrations run on boot) and deletes the old app. A failed download, checksum or module load leaves the running install as it was.
-- Docker: downloads that release's `compose.yaml` into `/opt/ash-keeper`, writes `ASHKEEPER_VERSION="X.Y.Z"` into `.env` (compose pulls `ghcr.io/ahmadhadidi/ash-keeper:X.Y.Z`, so nothing changes until you update), then `docker compose pull` and `docker compose up -d`. Update replaces `compose.yaml` the same way (if yours differed it is kept as `compose.yaml.bak`; keep local changes in a `compose.override.yaml`, which compose reads too) and changes only the `ASHKEEPER_VERSION` line of `.env` (adds it if missing). Without that line compose uses `:latest`.
+- Docker: downloads that release's `compose.yaml` into `/opt/ash-keeper`, writes `ASHKEEPER_VERSION="X.Y.Z"` into `.env` (compose pulls `ghcr.io/axc-sh/ash-keeper:X.Y.Z`, so nothing changes until you update), then `docker compose pull` and `docker compose up -d`. Update replaces `compose.yaml` the same way (if yours differed it is kept as `compose.yaml.bak`; keep local changes in a `compose.override.yaml`, which compose reads too) and changes only the `ASHKEEPER_VERSION` line of `.env` (adds it if missing). Without that line compose uses `:latest`.
 - Update exits 0 with "already on the newest release" when `/opt/ash-keeper/.release-tag` names that release (both install types write it; on Docker it matches `ASHKEEPER_VERSION` in `.env`). Installs made by 0.1.0's scripts (a git checkout built on the server) have no such file; update replaces them the same way.
 - The env file is never overwritten; `.env` only has its `ASHKEEPER_VERSION` line changed. The data directory and the Docker volume are never touched by install or update.
 

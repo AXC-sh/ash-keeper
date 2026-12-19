@@ -3,7 +3,7 @@
 # Installs the newest GitHub release; the data and the settings file are kept.
 set -eu
 
-REPO=ahmadhadidi/ash-keeper
+REPO=AXC-sh/ash-keeper
 APP=/opt/ash-keeper
 ENVF=/etc/ash-keeper.env
 NODE_MAJOR=24

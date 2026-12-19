@@ -6,7 +6,7 @@
 # Unattended: ASHKEEPER_ALLOWED_HOSTS="a.example.com,192.168.1.50" (empty string = localhost only).
 set -eu
 
-REPO=ahmadhadidi/ash-keeper
+REPO=AXC-sh/ash-keeper
 APP=/opt/ash-keeper
 DATA=/var/lib/ash-keeper
 ENVF=/etc/ash-keeper.env
